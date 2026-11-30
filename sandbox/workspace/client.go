@@ -20,6 +20,7 @@ type WorkspaceOptions struct {
 // WorkspaceClient owns workspace scope, authentication, and connection lifetime.
 type WorkspaceClient struct {
 	Secrets        *Secrets
+	Variables      *Variables
 	httpClient     *http.Client
 	ownsHTTPClient bool
 }
@@ -55,12 +56,15 @@ func NewWorkspaceClient(options WorkspaceOptions) (*WorkspaceClient, error) {
 			return next(ctx, request)
 		}
 	})
+	secrets := rpc.NewWorkspaceSecretsServiceClient(client, baseURL, connect.WithInterceptors(auth))
 	return &WorkspaceClient{
 		httpClient:     client,
 		ownsHTTPClient: options.HTTPClient == nil,
-		Secrets: &Secrets{
+		Secrets:        &Secrets{workspaceID: options.WorkspaceID, rpc: secrets},
+		Variables: &Variables{
 			workspaceID: options.WorkspaceID,
-			rpc:         rpc.NewWorkspaceSecretsServiceClient(client, baseURL, connect.WithInterceptors(auth)),
+			rpc:         rpc.NewWorkspaceVariablesServiceClient(client, baseURL, connect.WithInterceptors(auth)),
+			secrets:     secrets,
 		},
 	}, nil
 }

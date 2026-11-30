@@ -745,6 +745,29 @@ same way, for example `{"API_BASE_URL": "PROD_API_BASE_URL"}`. Variable values a
 not secret, so keep sensitive values in `SecretEnv`. A target can come from only
 one of the runtime env, the session env, `SecretEnv`, and `VariableEnv`.
 
+## Workspace variables
+
+`client.Variables` manages workspace variables: plain-text configuration for Luxor CI jobs
+(`${{ vars.NAME }}`) and sandboxes. It shares the client, authentication, and workspace scope with
+`client.Secrets`:
+
+```go
+variable, err := client.Variables.Create(ctx, "API_URL", "https://api.acme.dev",
+    workspace.CreateVariableOptions{Repository: "acme/web", Description: "Staging API"})
+if err != nil { return err }
+value := "https://api.acme.com"
+_, err = client.Variables.Update(ctx, variable.ID, workspace.UpdateVariableOptions{Value: &value})
+```
+
+`Create`, `Update`, `Get`, `List`, and `Delete` return the value, a string of up to 64 KiB that can be
+empty or multiline, so keep credentials in secrets. `Update`, `Get`, and `Delete` take the ID that
+`Create` and `List` return; a name cannot change. `Update` changes only what you set, at least one of
+`Value`, `Description`, `Availability`, or `Repository`; a pointer to `""` empties the value or clears the description.
+There are no versions or request IDs: the last write wins, and a deleted variable cannot be restored.
+`Repository`, `Availability`, and `ListRepositories` work as they do for secrets.
+`WorkspaceVariableError.Code` preserves the RPC status, for example `connect.CodeAlreadyExists` when the
+name is taken.
+
 ## Runtime secret files
 
 Put `secrets://API_TOKEN` in any text file, regardless of filename or extension. Built templates capture unresolved source text from the guest image; direct launches supply content read on the caller. Values resolve from the launching workspace before managed startup.
