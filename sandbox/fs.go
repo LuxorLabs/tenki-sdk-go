@@ -222,6 +222,28 @@ func (s *Session) List(ctx context.Context, path string, opts ...ListOptions) ([
 	return entries, nil
 }
 
+// maxUnaryFileBytes is the data plane's unary ReadFile/WriteFile limit; larger content goes over the stream RPCs.
+const maxUnaryFileBytes = 32 << 20
+
+// writeStreamFrameBytes bounds one WriteFileStream data frame, matching the guest's 1 MiB read-stream chunks.
+const writeStreamFrameBytes = 1 << 20
+
+// overwriteMode keeps an existing file's permission bits, which unary WriteFile preserves but WriteFileStream's
+// temp-and-rename replaces with the requested mode.
+func (s *Session) overwriteMode(ctx context.Context, path string) (uint32, error) {
+	info, err := s.Stat(ctx, path)
+	if errors.Is(err, ErrFileNotFound) {
+		return 0o644, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if info.IsDir {
+		return 0o644, nil
+	}
+	return info.Mode & 0o777, nil
+}
+
 type fileStreamWriter struct {
 	stream *connect.ClientStreamForClient[sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamRequest, sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamResponse]
 	path   string
@@ -240,25 +262,29 @@ func (w *fileStreamWriter) Write(p []byte) (int, error) {
 		}
 		return 0, io.ErrClosedPipe
 	}
-	data := append([]byte(nil), p...)
-	if err := w.stream.Send(&sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamRequest{Frame: &sandboxv1.WriteFileStreamRequest{
-		Payload: &sandboxv1.WriteFileStreamRequest_Data{Data: data},
-	}}); err != nil {
-		if errors.Is(err, io.EOF) {
-			// The server already responded; its error is only available from CloseAndReceive.
-			w.closed = true
-			if _, closeErr := w.stream.CloseAndReceive(); closeErr != nil {
-				w.err = mapWriteError(closeErr)
-			} else {
-				// p was never sent, so the write must fail even though the server reported success.
-				w.err = fmt.Errorf("%w: %w: server ended the write stream before all data was sent", ErrStreamClosed, io.ErrClosedPipe)
+	written := 0
+	for written < len(p) {
+		data := append([]byte(nil), p[written:min(len(p), written+writeStreamFrameBytes)]...)
+		if err := w.stream.Send(&sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamRequest{Frame: &sandboxv1.WriteFileStreamRequest{
+			Payload: &sandboxv1.WriteFileStreamRequest_Data{Data: data},
+		}}); err != nil {
+			if errors.Is(err, io.EOF) {
+				// The server already responded; its error is only available from CloseAndReceive.
+				w.closed = true
+				if _, closeErr := w.stream.CloseAndReceive(); closeErr != nil {
+					w.err = mapWriteError(closeErr)
+				} else {
+					// p was not fully sent, so the write must fail even though the server reported success.
+					w.err = fmt.Errorf("%w: %w: server ended the write stream before all data was sent", ErrStreamClosed, io.ErrClosedPipe)
+				}
+				return written, w.err
 			}
-			return 0, w.err
+			return written, mapWriteError(err)
 		}
-		return 0, mapWriteError(err)
+		written += len(data)
+		w.sent += int64(len(data))
 	}
-	w.sent += int64(len(p))
-	return len(p), nil
+	return written, nil
 }
 
 func (w *fileStreamWriter) Close() error {

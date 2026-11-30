@@ -16,3 +16,16 @@ func pollBackoff(attempt int) time.Duration {
 		return 1 * time.Second
 	}
 }
+
+// snapshotReadyPollDelay is the delay before the next snapshot readiness poll.
+// Most snapshots are ready within a few seconds, so poll tightly then back off.
+func snapshotReadyPollDelay(elapsed time.Duration) time.Duration {
+	switch {
+	case elapsed < 3*time.Second:
+		return 100 * time.Millisecond
+	case elapsed < 15*time.Second:
+		return 250 * time.Millisecond
+	default:
+		return 1 * time.Second
+	}
+}

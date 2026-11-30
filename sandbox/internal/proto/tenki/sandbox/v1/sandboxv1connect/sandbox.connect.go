@@ -534,7 +534,7 @@ type SandboxServiceClient interface {
 	DeleteEgressPolicy(context.Context, *connect.Request[v1.DeleteEgressPolicyRequest]) (*connect.Response[v1.DeleteEgressPolicyResponse], error)
 	// Returns the authenticated caller's identity (owner type, owner ID).
 	WhoAmI(context.Context, *connect.Request[v1.WhoAmIRequest]) (*connect.Response[v1.WhoAmIResponse], error)
-	// Linux x64 runner sizes Tenki CI can run for the workspace, within its job-size limits.
+	// Linux x64 runner sizes Luxor CI can run for the workspace, within its job-size limits.
 	ListCIRunnerSizes(context.Context, *connect.Request[v1.ListCIRunnerSizesRequest]) (*connect.Response[v1.ListCIRunnerSizesResponse], error)
 }
 
@@ -2019,7 +2019,7 @@ type SandboxServiceHandler interface {
 	DeleteEgressPolicy(context.Context, *connect.Request[v1.DeleteEgressPolicyRequest]) (*connect.Response[v1.DeleteEgressPolicyResponse], error)
 	// Returns the authenticated caller's identity (owner type, owner ID).
 	WhoAmI(context.Context, *connect.Request[v1.WhoAmIRequest]) (*connect.Response[v1.WhoAmIResponse], error)
-	// Linux x64 runner sizes Tenki CI can run for the workspace, within its job-size limits.
+	// Linux x64 runner sizes Luxor CI can run for the workspace, within its job-size limits.
 	ListCIRunnerSizes(context.Context, *connect.Request[v1.ListCIRunnerSizesRequest]) (*connect.Response[v1.ListCIRunnerSizesResponse], error)
 }
 

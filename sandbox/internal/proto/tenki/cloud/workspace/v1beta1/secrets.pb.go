@@ -75,9 +75,9 @@ type SecretAvailability int32
 
 const (
 	SecretAvailability_SECRET_AVAILABILITY_UNSPECIFIED SecretAvailability = 0
-	// Every Tenki CI job in the workspace, and sandboxes.
+	// Every Luxor CI job in the workspace, and sandboxes.
 	SecretAvailability_SECRET_AVAILABILITY_WORKSPACE SecretAvailability = 1
-	// Only Tenki CI jobs in one repository.
+	// Only Luxor CI jobs in one repository.
 	SecretAvailability_SECRET_AVAILABILITY_REPOSITORY SecretAvailability = 2
 )
 
@@ -238,7 +238,7 @@ type SkippedSecretCode int32
 
 const (
 	SkippedSecretCode_SKIPPED_SECRET_CODE_UNSPECIFIED SkippedSecretCode = 0
-	// The repository already has a secret of this name in Tenki.
+	// The repository already has a secret of this name in Luxor.
 	SkippedSecretCode_SKIPPED_SECRET_CODE_ALREADY_EXISTS  SkippedSecretCode = 1
 	SkippedSecretCode_SKIPPED_SECRET_CODE_INVALID_NAME    SkippedSecretCode = 2
 	SkippedSecretCode_SKIPPED_SECRET_CODE_VALUE_TOO_LARGE SkippedSecretCode = 3

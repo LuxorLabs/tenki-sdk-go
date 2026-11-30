@@ -438,11 +438,11 @@ type StorageAuthMethod int32
 
 const (
 	StorageAuthMethod_STORAGE_AUTH_METHOD_UNSPECIFIED StorageAuthMethod = 0
-	// Access key pair held in Tenki Secrets; GCS uses HMAC keys.
+	// Access key pair held in Luxor Secrets; GCS uses HMAC keys.
 	StorageAuthMethod_STORAGE_AUTH_METHOD_ACCESS_KEY StorageAuthMethod = 1
-	// Keyless: Tenki's OIDC token assumes the connection's AWS IAM role.
+	// Keyless: Luxor's OIDC token assumes the connection's AWS IAM role.
 	StorageAuthMethod_STORAGE_AUTH_METHOD_AWS_OIDC_ROLE StorageAuthMethod = 2
-	// A Cloudflare API token in Tenki Secrets mints scoped short-lived R2 keys.
+	// A Cloudflare API token in Luxor Secrets mints scoped short-lived R2 keys.
 	StorageAuthMethod_STORAGE_AUTH_METHOD_R2_TEMPORARY StorageAuthMethod = 3
 )
 
@@ -1872,7 +1872,7 @@ func (x *VolumeMount) GetReadonly() bool {
 	return false
 }
 
-// A credential field: the name of an existing Tenki Secret, or a value Tenki stores as a new secret.
+// A credential field: the name of an existing Luxor Secret, or a value Luxor stores as a new secret.
 type StorageSecretValue struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Source:
@@ -2031,7 +2031,7 @@ func (x *StorageConnectionCredentials) GetRoleArn() string {
 	return ""
 }
 
-// Names of the Tenki Secrets a connection reads; empty when unused.
+// Names of the Luxor Secrets a connection reads; empty when unused.
 type StorageConnectionSecrets struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	AccessKeyId     string                 `protobuf:"bytes,1,opt,name=access_key_id,json=accessKeyId,proto3" json:"access_key_id,omitempty"`
@@ -2122,7 +2122,7 @@ type StorageConnection struct {
 	DefaultMountCount  int32                  `protobuf:"varint,17,opt,name=default_mount_count,json=defaultMountCount,proto3" json:"default_mount_count,omitempty"`
 	LastTestedAt       *timestamppb.Timestamp `protobuf:"bytes,18,opt,name=last_tested_at,json=lastTestedAt,proto3" json:"last_tested_at,omitempty"`
 	LastTestReason     StorageTestReason      `protobuf:"varint,19,opt,name=last_test_reason,json=lastTestReason,proto3,enum=tenki.sandbox.v1.StorageTestReason" json:"last_test_reason,omitempty"`
-	// Tenki disabled this connection; it accepts no new mounts and issues no credentials.
+	// Luxor disabled this connection; it accepts no new mounts and issues no credentials.
 	Disabled      bool                   `protobuf:"varint,20,opt,name=disabled,proto3" json:"disabled,omitempty"`
 	DisabledAt    *timestamppb.Timestamp `protobuf:"bytes,21,opt,name=disabled_at,json=disabledAt,proto3" json:"disabled_at,omitempty"`
 	unknownFields protoimpl.UnknownFields

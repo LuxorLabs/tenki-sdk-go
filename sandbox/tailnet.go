@@ -16,6 +16,8 @@ import (
 type TailnetExitPolicy string
 
 const (
+	TailnetExitPolicyLuxorAllowlist TailnetExitPolicy = "luxor_allowlist"
+	// TailnetExitPolicyTenkiAllowlist is the earlier name of TailnetExitPolicyLuxorAllowlist and selects the same policy.
 	TailnetExitPolicyTenkiAllowlist  TailnetExitPolicy = "tenki_allowlist"
 	TailnetExitPolicyExitNodeManaged TailnetExitPolicy = "exit_node_managed"
 )
@@ -184,7 +186,7 @@ func tailnetExitPolicyProto(value TailnetExitPolicy) (sandboxv1.TailnetExitPolic
 	switch value {
 	case "":
 		return sandboxv1.TailnetExitPolicy_TAILNET_EXIT_POLICY_UNSPECIFIED, nil
-	case TailnetExitPolicyTenkiAllowlist:
+	case TailnetExitPolicyLuxorAllowlist, TailnetExitPolicyTenkiAllowlist:
 		return sandboxv1.TailnetExitPolicy_TAILNET_EXIT_POLICY_TENKI_ALLOWLIST, nil
 	case TailnetExitPolicyExitNodeManaged:
 		return sandboxv1.TailnetExitPolicy_TAILNET_EXIT_POLICY_EXIT_NODE_MANAGED, nil

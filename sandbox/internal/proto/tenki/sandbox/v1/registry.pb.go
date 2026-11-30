@@ -1600,7 +1600,7 @@ type ListRegistryImagesRequest struct {
 	PageSize      *int32                 `protobuf:"varint,6,opt,name=page_size,json=pageSize,proto3,oneof" json:"page_size,omitempty"`
 	Cursor        *string                `protobuf:"bytes,7,opt,name=cursor,proto3,oneof" json:"cursor,omitempty"`
 	WorkspaceId   *string                `protobuf:"bytes,8,opt,name=workspace_id,json=workspaceId,proto3,oneof" json:"workspace_id,omitempty"`
-	// System (Tenki-curated) images are excluded unless set, or unless
+	// System (Luxor-curated) images are excluded unless set, or unless
 	// workspace_slug names a system namespace.
 	IncludeSystemImages bool `protobuf:"varint,9,opt,name=include_system_images,json=includeSystemImages,proto3" json:"include_system_images,omitempty"`
 	unknownFields       protoimpl.UnknownFields

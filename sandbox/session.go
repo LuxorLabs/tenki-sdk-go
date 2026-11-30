@@ -1658,8 +1658,26 @@ func (s *Session) Extend(ctx context.Context, additional time.Duration) error {
 	return nil
 }
 
-// WriteFile writes content into a file inside the session, up to 32 MiB; larger content fails with *FileTooLargeError, so write it with WriteStream.
+// WriteFile writes content into a file inside the session; content above 32 MiB goes over WriteFileStream.
 func (s *Session) WriteFile(ctx context.Context, path string, data []byte) error {
+	if len(data) > maxUnaryFileBytes {
+		mode, err := s.overwriteMode(ctx, path)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		w, err := s.WriteStream(ctx, path, WriteStreamOptions{Mode: mode, Truncate: true})
+		if err != nil {
+			return err
+		}
+		if _, err := w.Write(data); err != nil {
+			cancel()
+			_ = w.Close()
+			return err
+		}
+		return w.Close()
+	}
 	dp, err := s.dataPlane(ctx)
 	if err != nil {
 		return err
@@ -1678,7 +1696,7 @@ func (s *Session) WriteFile(ctx context.Context, path string, data []byte) error
 	return nil
 }
 
-// ReadFile reads file content from inside the session, up to 32 MiB; larger files fail with *FileTooLargeError, so read them with ReadStream.
+// ReadFile reads file content from inside the session; files above 32 MiB are read over ReadFileStream.
 func (s *Session) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	dp, err := s.dataPlane(ctx)
 	if err != nil {
@@ -1689,7 +1707,16 @@ func (s *Session) ReadFile(ctx context.Context, path string) ([]byte, error) {
 		Path:      path,
 	}}))
 	if err != nil {
-		return nil, mapError(err)
+		mapped := mapError(err)
+		if !errors.Is(mapped, ErrFileTooLarge) {
+			return nil, mapped
+		}
+		r, streamErr := s.ReadFileStream(ctx, path)
+		if streamErr != nil {
+			return nil, streamErr
+		}
+		defer func() { _ = r.Close() }()
+		return io.ReadAll(r)
 	}
 	return append([]byte(nil), resp.Msg.GetResponse().GetContent()...), nil
 }

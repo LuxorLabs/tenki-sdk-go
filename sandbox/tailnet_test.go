@@ -165,6 +165,19 @@ func TestTailnetAuthKeyFormattingIsRedacted(t *testing.T) {
 	}
 }
 
+func TestTailnetAllowlistPolicyNamesSelectTheSamePolicy(t *testing.T) {
+	t.Parallel()
+	for _, policy := range []TailnetExitPolicy{TailnetExitPolicyLuxorAllowlist, TailnetExitPolicyTenkiAllowlist} {
+		got, err := tailnetExitPolicyProto(policy)
+		if err != nil {
+			t.Fatalf("%s: %v", policy, err)
+		}
+		if got != sandboxv1.TailnetExitPolicy_TAILNET_EXIT_POLICY_TENKI_ALLOWLIST {
+			t.Fatalf("%s = %s", policy, got)
+		}
+	}
+}
+
 func TestTailnetDefaultsInheritWorkspacePolicies(t *testing.T) {
 	t.Parallel()
 	got, err := tailnetAttachmentProto(TailnetAttachment{AuthKey: NewTailnetAuthKey("tskey-auth-secret")})

@@ -93,7 +93,7 @@ type WorkspaceSecretsServiceClient interface {
 	GetSecret(context.Context, *connect.Request[v1beta1.GetSecretRequest]) (*connect.Response[v1beta1.GetSecretResponse], error)
 	ListSecrets(context.Context, *connect.Request[v1beta1.ListSecretsRequest]) (*connect.Response[v1beta1.ListSecretsResponse], error)
 	ListSecretRepositories(context.Context, *connect.Request[v1beta1.ListSecretRepositoriesRequest]) (*connect.Response[v1beta1.ListSecretRepositoriesResponse], error)
-	// Pushes a temporary branch whose workflow sends the repository's secrets back to Tenki.
+	// Pushes a temporary branch whose workflow sends the repository's secrets back to Luxor.
 	StartSecretImport(context.Context, *connect.Request[v1beta1.StartSecretImportRequest]) (*connect.Response[v1beta1.StartSecretImportResponse], error)
 	GetSecretImport(context.Context, *connect.Request[v1beta1.GetSecretImportRequest]) (*connect.Response[v1beta1.GetSecretImportResponse], error)
 	ListSecretVersions(context.Context, *connect.Request[v1beta1.ListSecretVersionsRequest]) (*connect.Response[v1beta1.ListSecretVersionsResponse], error)
@@ -319,7 +319,7 @@ type WorkspaceSecretsServiceHandler interface {
 	GetSecret(context.Context, *connect.Request[v1beta1.GetSecretRequest]) (*connect.Response[v1beta1.GetSecretResponse], error)
 	ListSecrets(context.Context, *connect.Request[v1beta1.ListSecretsRequest]) (*connect.Response[v1beta1.ListSecretsResponse], error)
 	ListSecretRepositories(context.Context, *connect.Request[v1beta1.ListSecretRepositoriesRequest]) (*connect.Response[v1beta1.ListSecretRepositoriesResponse], error)
-	// Pushes a temporary branch whose workflow sends the repository's secrets back to Tenki.
+	// Pushes a temporary branch whose workflow sends the repository's secrets back to Luxor.
 	StartSecretImport(context.Context, *connect.Request[v1beta1.StartSecretImportRequest]) (*connect.Response[v1beta1.StartSecretImportResponse], error)
 	GetSecretImport(context.Context, *connect.Request[v1beta1.GetSecretImportRequest]) (*connect.Response[v1beta1.GetSecretImportResponse], error)
 	ListSecretVersions(context.Context, *connect.Request[v1beta1.ListSecretVersionsRequest]) (*connect.Response[v1beta1.ListSecretVersionsResponse], error)

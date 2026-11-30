@@ -294,6 +294,49 @@ func TestWaitSnapshotReadyRetriesNotFoundRightAfterCreate(t *testing.T) {
 	}
 }
 
+func TestSnapshotReadyPollDelay(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ elapsed, want time.Duration }{
+		{0, 100 * time.Millisecond},
+		{3*time.Second - time.Millisecond, 100 * time.Millisecond},
+		{3 * time.Second, 250 * time.Millisecond},
+		{15*time.Second - time.Millisecond, 250 * time.Millisecond},
+		{15 * time.Second, time.Second},
+		{time.Minute, time.Second},
+	} {
+		if got := snapshotReadyPollDelay(tc.elapsed); got != tc.want {
+			t.Errorf("snapshotReadyPollDelay(%s) = %s, want %s", tc.elapsed, got, tc.want)
+		}
+	}
+}
+
+func TestWaitSnapshotReadyPollsTightlyAtFirst(t *testing.T) {
+	t.Parallel()
+
+	var gets atomic.Int32
+	h := &snapshotHandler{}
+	h.getSnapshotFn = func(*connect.Request[sandboxv1.GetSnapshotRequest]) (*connect.Response[sandboxv1.GetSnapshotResponse], error) {
+		state := sandboxv1.SnapshotState_SNAPSHOT_STATE_CREATING
+		if gets.Add(1) > 3 {
+			state = sandboxv1.SnapshotState_SNAPSHOT_STATE_READY
+		}
+		return connect.NewResponse(&sandboxv1.GetSnapshotResponse{Snapshot: &sandboxv1.Snapshot{Id: "snap-001", State: state}}), nil
+	}
+
+	started := time.Now()
+	if _, err := newSnapshotTestClient(t, h).WaitSnapshotReady(context.Background(), "snap-001", time.Minute); err != nil {
+		t.Fatalf("WaitSnapshotReady: %v", err)
+	}
+	if got := gets.Load(); got != 4 {
+		t.Fatalf("GetSnapshot calls = %d, want 4", got)
+	}
+	// Three polls on the previous 500ms backoff alone took 1.5s.
+	if elapsed := time.Since(started); elapsed >= time.Second {
+		t.Fatalf("WaitSnapshotReady took %s for three polls, want under 1s", elapsed)
+	}
+}
+
 // Not parallel: overrides package-level poll settings.
 func TestSnapshotWaitsFailOnNotFoundAfterTheGrace(t *testing.T) {
 	previousGrace, previousInterval := snapshotNotFoundGrace, snapshotDurablePollInterval

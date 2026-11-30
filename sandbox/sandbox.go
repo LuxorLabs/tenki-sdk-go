@@ -563,7 +563,6 @@ func (c *Client) heldCreateContext(ctx context.Context, timeout time.Duration) (
 func (c *Client) WaitSnapshotReady(ctx context.Context, snapshotID string, timeout time.Duration) (*Snapshot, error) {
 	started := time.Now()
 	deadline := started.Add(timeout)
-	attempt := 0
 	for time.Now().Before(deadline) {
 		snap, err := c.GetSnapshot(ctx, snapshotID)
 		switch {
@@ -583,9 +582,8 @@ func (c *Client) WaitSnapshotReady(ctx context.Context, snapshotID string, timeo
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(pollBackoff(attempt)):
+		case <-time.After(snapshotReadyPollDelay(time.Since(started))):
 		}
-		attempt++
 	}
 	return nil, fmt.Errorf("%w: snapshot %s is still being created, call WaitSnapshotReady with this ID to keep waiting", ErrSnapshotWaitTimeout, snapshotID)
 }

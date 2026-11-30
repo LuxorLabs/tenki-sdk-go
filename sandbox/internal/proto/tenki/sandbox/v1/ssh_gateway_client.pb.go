@@ -391,8 +391,8 @@ type ActiveSSHGateway struct {
 	MeshEndpoint    string                 `protobuf:"bytes,4,opt,name=mesh_endpoint,json=meshEndpoint,proto3" json:"mesh_endpoint,omitempty"`       // e.g. "<host>:<port>" (reverse-tunnel listener)
 	LastHeartbeatAt *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=last_heartbeat_at,json=lastHeartbeatAt,proto3" json:"last_heartbeat_at,omitempty"`
 	Healthy         bool                   `protobuf:"varint,6,opt,name=healthy,proto3" json:"healthy,omitempty"`
-	// Tenki Edge-fronted WebSocket bridge URL for `tenki sandbox ssh`. Empty when
-	// the gateway has no Tenki Edge bridge. The SDK constructs the per-session URL
+	// Luxor Edge-fronted WebSocket bridge URL for `tenki sandbox ssh`. Empty when
+	// the gateway has no Luxor Edge bridge. The SDK constructs the per-session URL
 	// by appending "/v1/ssh/<session_id>".
 	WsBridgeEndpoint string `protobuf:"bytes,7,opt,name=ws_bridge_endpoint,json=wsBridgeEndpoint,proto3" json:"ws_bridge_endpoint,omitempty"`
 	unknownFields    protoimpl.UnknownFields
