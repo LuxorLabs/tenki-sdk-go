@@ -538,8 +538,9 @@ func (c *Client) Get(ctx context.Context, sessionID string) (*Session, error) {
 	return newSession(c, resp.Msg.Session), nil
 }
 
-// CreateAndWait is kept for compatibility: Create already waits by default.
-// It is equivalent to Create with WithWaitTimeout(timeout).
+// CreateAndWait is equivalent to Create with WithWaitTimeout(timeout).
+//
+// Deprecated: use Create, which already waits for the session to be ready.
 func (c *Client) CreateAndWait(ctx context.Context, timeout time.Duration, opts ...CreateOption) (*Session, error) {
 	return c.Create(ctx, append(opts, WithWaitReady(true), WithWaitTimeout(timeout))...)
 }

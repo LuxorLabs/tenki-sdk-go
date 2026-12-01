@@ -170,7 +170,7 @@ Workspace API keys determine Sandbox scope automatically; ordinary calls do not 
 
 - `New(opts ...Option) (*Client, error)`
 - `(*Client).Create(ctx, opts ...CreateOption) (*Session, error)` — preferred: waits by default and returns a RUNNING, exec-ready session
-- `(*Client).CreateAndWait(ctx, timeout, opts ...CreateOption) (*Session, error)` — compatibility wrapper around `Create`
+- `(*Client).CreateAndWait(ctx, timeout, opts ...CreateOption) (*Session, error)` — deprecated; use `Create`, which already waits
 - `(*Client).List(ctx, opts...) ([]*Session, error)`
 - `(*Client).Get(ctx, sessionID string) (*Session, error)`
 - `(*Client).WhoAmI(ctx) (*Identity, error)`

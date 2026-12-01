@@ -200,7 +200,8 @@ func (g *Git) FetchPR(ctx context.Context, prNumber int, params GitFetchPRParams
 }
 
 // GitOperation runs one structured git operation inside a sandbox session.
-// Deprecated: prefer session.Git.Clone/Checkout/Diff/Log for better ergonomics.
+//
+// Deprecated: use session.Git.Clone, Checkout, Diff or Log.
 func (s *Session) GitOperation(ctx context.Context, operation GitOperation, args map[string]string) (string, error) {
 	resp, err := s.client.sandbox.GitOperation(ctx, connect.NewRequest(&sandboxv1.GitOperationRequest{
 		SessionId: s.ID,
