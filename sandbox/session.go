@@ -119,6 +119,9 @@ type Session struct {
 	dataPlaneClient             sandboxv1connect.SandboxSessionDataPlaneServiceClient
 	dataPlaneRelease            func()
 	dataPlaneFromHint           bool
+	// dataPlaneLanes are extra connections to the data-plane host (lane i+1) for parallel transfers.
+	dataPlaneLanes        []sandboxv1connect.SandboxSessionDataPlaneServiceClient
+	dataPlaneLaneReleases []func()
 
 	// renewalDones carries the exit signal of every renewal loop not yet waited
 	// for, so a caller can wait for them to be gone rather than only signalled.
@@ -494,6 +497,7 @@ func (s *Session) copyFrom(other *Session) {
 	s.PausedAt = other.PausedAt
 	s.PauseSnapshotID = other.PauseSnapshotID
 	s.PauseRetention = other.PauseRetention
+	s.PauseExpiresAt = other.PauseExpiresAt
 	s.Sticky = other.Sticky
 	s.Metadata = other.Metadata
 	s.Tags = other.Tags
@@ -539,7 +543,7 @@ func (s *Session) configureDataPlane(endpoint string, credential *sandboxv1.Sess
 		return
 	}
 	if endpoint != "" && (s.dataPlaneEndpoint != endpoint || s.dataPlaneClient == nil) {
-		httpClient, release, err := s.client.acquireDataPlaneHTTPClient(endpoint)
+		httpClient, release, err := s.client.acquireDataPlaneHTTPClient(endpoint, 0)
 		if err != nil {
 			return
 		}
@@ -548,6 +552,7 @@ func (s *Session) configureDataPlane(endpoint string, credential *sandboxv1.Sess
 			s.dataPlaneRelease()
 			s.dataPlaneRelease = nil
 		}
+		s.releaseDataPlaneLanesLocked()
 		s.dataPlaneEndpoint = endpoint
 		// The interceptor is bound to the endpoint this client targets.
 		s.dataPlaneClient = sandboxv1connect.NewSandboxSessionDataPlaneServiceClient(
@@ -568,6 +573,42 @@ func (s *Session) configureDataPlane(endpoint string, credential *sandboxv1.Sess
 	if credential != nil {
 		s.setDataPlaneCredentialLocked(credential)
 	}
+}
+
+func (s *Session) releaseDataPlaneLanesLocked() {
+	for _, release := range s.dataPlaneLaneReleases {
+		release()
+	}
+	s.dataPlaneLanes = nil
+	s.dataPlaneLaneReleases = nil
+}
+
+// dataPlaneLaneClients returns the shared data-plane client followed by up to count-1 clients on their
+// own connections to the same host.
+func (s *Session) dataPlaneLaneClients(ctx context.Context, count int) ([]sandboxv1connect.SandboxSessionDataPlaneServiceClient, error) {
+	primary, err := s.dataPlane(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.dataPlaneMu.Lock()
+	defer s.dataPlaneMu.Unlock()
+	if s.dataPlaneClosed || s.dataPlaneClient != primary || s.dataPlaneEndpoint == "" {
+		return []sandboxv1connect.SandboxSessionDataPlaneServiceClient{primary}, nil
+	}
+	for len(s.dataPlaneLanes) < count-1 {
+		httpClient, release, err := s.client.acquireDataPlaneHTTPClient(s.dataPlaneEndpoint, len(s.dataPlaneLanes)+1)
+		if err != nil {
+			break
+		}
+		s.dataPlaneLanes = append(s.dataPlaneLanes, sandboxv1connect.NewSandboxSessionDataPlaneServiceClient(
+			httpClient,
+			s.dataPlaneEndpoint,
+			s.client.dataPlaneClientOptions(s, s.dataPlaneEndpoint)...,
+		))
+		s.dataPlaneLaneReleases = append(s.dataPlaneLaneReleases, release)
+	}
+	lanes := min(count-1, len(s.dataPlaneLanes))
+	return append([]sandboxv1connect.SandboxSessionDataPlaneServiceClient{primary}, s.dataPlaneLanes[:lanes]...), nil
 }
 
 func (s *Session) applyDataPlaneResponse(
@@ -721,6 +762,7 @@ func (s *Session) resetDataPlane() {
 		s.dataPlaneRelease()
 		s.dataPlaneRelease = nil
 	}
+	s.releaseDataPlaneLanesLocked()
 	s.dataPlaneMu.Unlock()
 
 	s.dataPlaneVerifiedMu.Lock()
@@ -1196,7 +1238,7 @@ func (s *Session) waitReadyStream(ctx context.Context, timeout time.Duration) er
 	if err != nil {
 		return mapError(err)
 	}
-	defer stream.Close()
+	defer func() { _ = stream.Close() }()
 
 	for stream.Receive() {
 		msg := stream.Msg()
@@ -1282,18 +1324,17 @@ func (s *Session) WaitResumed(ctx context.Context, timeout time.Duration) error 
 	attempt := 0
 	for time.Now().Before(deadline) {
 		updated, err := s.client.Get(ctx, s.ID)
-		if err != nil {
-			if connect.CodeOf(err) == connect.CodeNotFound {
-				// Tolerate not-found during polling (read-replica lag).
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-time.After(pollBackoff(attempt)):
-				}
-				attempt++
-				continue
-			}
+		if err != nil && connect.CodeOf(err) != connect.CodeNotFound && !errors.Is(err, ErrUnavailable) {
 			return err
+		}
+		if err != nil {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(pollBackoff(attempt)):
+			}
+			attempt++
+			continue
 		}
 		s.copyFrom(updated)
 		switch {
@@ -1351,7 +1392,8 @@ func (s *Session) WaitPaused(ctx context.Context, timeout time.Duration) error {
 	for deadline.IsZero() || time.Now().Before(deadline) {
 		updated, err := s.client.Get(ctx, s.ID)
 		if err != nil {
-			if connect.CodeOf(err) == connect.CodeNotFound {
+			// Tolerate replica lag and transient gateway failures; the server keeps pausing.
+			if connect.CodeOf(err) == connect.CodeNotFound || errors.Is(err, ErrUnavailable) {
 				select {
 				case <-ctx.Done():
 					return ctx.Err()
@@ -1387,9 +1429,9 @@ func (s *Session) WaitPaused(ctx context.Context, timeout time.Duration) error {
 
 func (s *Session) terminalStateError() error {
 	if s != nil && strings.TrimSpace(s.TerminalError) != "" {
-		return fmt.Errorf("session entered terminal state: %s: %s", s.State, s.TerminalError)
+		return &SessionTerminatedError{Message: fmt.Sprintf("session entered terminal state: %s: %s", s.State, s.TerminalError)}
 	}
-	return fmt.Errorf("session entered terminal state: %s", s.State)
+	return &SessionTerminatedError{Message: fmt.Sprintf("session entered terminal state: %s", s.State)}
 }
 
 // Refresh re-fetches session state from the server.
@@ -1424,10 +1466,11 @@ func (s *Session) Exec(ctx context.Context, command string, opts ...ExecOption) 
 	}
 
 	runHandle, err := s.Command(append([]string{command}, cfg.args...), RunOptions{
-		Env:         cfg.env,
-		Dir:         cfg.dir,
-		Timeout:     cfg.timeout,
-		WithSecrets: cfg.secrets,
+		Env:            cfg.env,
+		Dir:            cfg.dir,
+		Timeout:        cfg.timeout,
+		MaxOutputBytes: cfg.maxOutputBytes,
+		WithSecrets:    cfg.secrets,
 	}).Stream(ctx)
 	var stream *Stream
 	if err == nil {
@@ -1439,6 +1482,7 @@ func (s *Session) Exec(ctx context.Context, command string, opts ...ExecOption) 
 	}
 
 	outputs := make([]Output, 0, 8)
+	stdoutCap, stderrCap := outputCap{limit: cfg.maxOutputBytes}, outputCap{limit: cfg.maxOutputBytes}
 	for {
 		output, err := stream.Next()
 		if errors.Is(err, io.EOF) {
@@ -1450,7 +1494,13 @@ func (s *Session) Exec(ctx context.Context, command string, opts ...ExecOption) 
 		if cfg.onOutput != nil {
 			cfg.onOutput(output)
 		}
-		outputs = append(outputs, output)
+		streamCap := &stdoutCap
+		if output.IsStderr {
+			streamCap = &stderrCap
+		}
+		if output.Data = streamCap.retain(output.Data); len(output.Data) > 0 {
+			outputs = append(outputs, output)
+		}
 	}
 
 	result, err := stream.Wait()
@@ -1458,6 +1508,7 @@ func (s *Session) Exec(ctx context.Context, command string, opts ...ExecOption) 
 		return nil, err
 	}
 	result.Outputs = outputs
+	result.StdoutTruncated, result.StderrTruncated = stdoutCap.truncated, stderrCap.truncated
 	result.Stdout = nil
 	result.Stderr = nil
 	for _, output := range outputs {
@@ -1487,10 +1538,11 @@ func (s *Session) Stream(ctx context.Context, command string, opts ...ExecOption
 		return nil, errors.New("sandbox: Stream does not support WithOnOutput; use Exec with WithOnOutput instead")
 	}
 	runHandle, err := s.Command(append([]string{command}, cfg.args...), RunOptions{
-		Env:         cfg.env,
-		Dir:         cfg.dir,
-		Timeout:     cfg.timeout,
-		WithSecrets: cfg.secrets,
+		Env:            cfg.env,
+		Dir:            cfg.dir,
+		Timeout:        cfg.timeout,
+		MaxOutputBytes: cfg.maxOutputBytes,
+		WithSecrets:    cfg.secrets,
 	}).Stream(ctx)
 	if err != nil {
 		return nil, err
@@ -1499,9 +1551,19 @@ func (s *Session) Stream(ctx context.Context, command string, opts ...ExecOption
 	return streamFromRunHandle(runHandle), nil
 }
 
-// Pause suspends this session and refreshes local session state from the response.
+// pauseWaitTimeout bounds how long Pause polls for PAUSED after the request is accepted.
+const pauseWaitTimeout = 180 * time.Second
+
+// Pause requests a pause and polls until the session is PAUSED, so the RPC is never held open.
+// The paused state is deleted, even for sticky sessions, at PauseExpiresAt; take a snapshot while it runs to keep it longer.
 func (s *Session) Pause(ctx context.Context) error {
-	return s.pause(ctx, false)
+	if err := s.pause(ctx, true); err != nil {
+		return err
+	}
+	if s.State == SessionStatePaused {
+		return nil
+	}
+	return s.WaitPaused(ctx, pauseWaitTimeout)
 }
 
 // PauseAsync requests a pause and returns once the server accepts it.
@@ -1524,9 +1586,17 @@ func (s *Session) pause(ctx context.Context, async bool) error {
 	return nil
 }
 
+// Resume and ResumeAsync retry ErrUnavailable with backoff for up to resumeRetryBudget; vars so tests can shrink them.
+var (
+	resumeRetryBudget       = 60 * time.Second
+	resumeRetryInitialDelay = time.Second
+	resumeRetryMaxDelay     = 5 * time.Second
+)
+
 // Resume resumes a paused session and returns once it is RUNNING or the resume fails.
 // Calling it while a resume is in flight joins that resume.
 // If ctx's deadline passes first it returns ErrResumeWaitTimeout; the resume may still land.
+// A transient ErrUnavailable rejection, such as a paused source still being torn down, is retried for up to 60s.
 func (s *Session) Resume(ctx context.Context) error {
 	return s.resume(ctx, false)
 }
@@ -1537,22 +1607,38 @@ func (s *Session) ResumeAsync(ctx context.Context) error {
 }
 
 func (s *Session) resume(ctx context.Context, async bool) error {
-	resp, err := s.client.sandbox.ResumeSession(ctx, connect.NewRequest(&sandboxv1.ResumeSessionRequest{
-		SessionId: s.ID,
-		Async:     async,
-	}))
-	if err != nil {
+	deadline := time.Now().Add(resumeRetryBudget)
+	delay := resumeRetryInitialDelay
+	for {
+		resp, err := s.client.sandbox.ResumeSession(ctx, connect.NewRequest(&sandboxv1.ResumeSessionRequest{
+			SessionId: s.ID,
+			Async:     async,
+		}))
+		if err == nil {
+			if resp != nil && resp.Msg != nil && resp.Msg.Session != nil {
+				s.apply(resp.Msg.Session)
+			}
+			s.resetDataPlane()
+			return nil
+		}
 		// The deadline ends the wait for RUNNING, not necessarily the resume.
 		if !async && connect.CodeOf(err) == connect.CodeDeadlineExceeded {
 			return fmt.Errorf("%w: session %s did not resume before the deadline; it may still be resuming, call WaitResumed to keep waiting: %w", ErrResumeWaitTimeout, s.ID, err)
 		}
-		return mapError(err)
+		err = mapError(err)
+		remaining := time.Until(deadline)
+		if !errors.Is(err, ErrUnavailable) || remaining <= 0 {
+			return err
+		}
+		timer := time.NewTimer(min(delay, remaining))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		delay = min(2*delay, resumeRetryMaxDelay)
 	}
-	if resp != nil && resp.Msg != nil && resp.Msg.Session != nil {
-		s.apply(resp.Msg.Session)
-	}
-	s.resetDataPlane()
-	return nil
 }
 
 // ForkOptions configures Session.Fork.
@@ -1708,8 +1794,14 @@ func (s *Session) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	}}))
 	if err != nil {
 		mapped := mapError(err)
-		if !errors.Is(mapped, ErrFileTooLarge) {
+		var tooLarge *FileTooLargeError
+		if !errors.As(mapped, &tooLarge) {
 			return nil, mapped
+		}
+		if size := tooLarge.SizeBytes; size > 0 && size <= parallelReadMaxBytes {
+			if data, ok, err := s.readFileParallel(ctx, path, size); err != nil || ok {
+				return data, err
+			}
 		}
 		r, streamErr := s.ReadFileStream(ctx, path)
 		if streamErr != nil {
@@ -1742,7 +1834,7 @@ func (s *Session) ExposePort(ctx context.Context, port int32, opts ...ExposePort
 		req.Slug = &cfg.slug
 	}
 
-	resp, err := s.client.sandbox.ExposePort(ctx, connect.NewRequest(req))
+	resp, err := s.client.sandbox.ExposePort(ctx, connect.NewRequest(req)) //nolint:staticcheck // Preserve the legacy RPC contract.
 	if err != nil {
 		return nil, mapError(err)
 	}
@@ -1765,6 +1857,7 @@ func (s *Session) ExposePort(ctx context.Context, port int32, opts ...ExposePort
 
 // UnexposePort removes one preview port mapping.
 func (s *Session) UnexposePort(ctx context.Context, port int32) error {
+	//nolint:staticcheck // Preserve the legacy RPC contract.
 	_, err := s.client.sandbox.UnexposePort(ctx, connect.NewRequest(&sandboxv1.UnexposePortRequest{
 		SessionId: s.ID,
 		Port:      port,
@@ -1774,6 +1867,7 @@ func (s *Session) UnexposePort(ctx context.Context, port int32) error {
 
 // ListExposedPorts returns all exposed ports for this session.
 func (s *Session) ListExposedPorts(ctx context.Context) ([]ExposedPort, error) {
+	//nolint:staticcheck // Preserve the legacy RPC contract.
 	resp, err := s.client.sandbox.ListExposedPorts(ctx, connect.NewRequest(&sandboxv1.ListExposedPortsRequest{
 		SessionId: s.ID,
 	}))

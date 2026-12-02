@@ -37,6 +37,9 @@ type Result struct {
 	Outputs   []Output
 	Stdout    []byte
 	Stderr    []byte
+	// StdoutTruncated and StderrTruncated report that MaxOutputBytes dropped output from that stream.
+	StdoutTruncated bool
+	StderrTruncated bool
 	// Reason is the guest's terminal reason: "exit", "signaled", "timeout" or
 	// "grace_timeout".
 	Reason string

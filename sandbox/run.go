@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -33,6 +34,29 @@ type RunOptions struct {
 	WithSecrets bool
 	// StreamOnly requires draining stdout/stderr and leaves their Result fields empty.
 	StreamOnly bool
+	// MaxOutputBytes keeps at most this many bytes of each of stdout and stderr in Result; 0 means unlimited.
+	// The rest is still read and streamed, so the cap never blocks or kills the command.
+	MaxOutputBytes int
+}
+
+// outputCap retains the first limit bytes of one output stream; a non-positive limit retains everything.
+type outputCap struct {
+	limit     int
+	kept      int
+	truncated bool
+}
+
+func (c *outputCap) retain(data []byte) []byte {
+	if c.limit <= 0 {
+		return data
+	}
+	room := c.limit - c.kept
+	if len(data) > room {
+		c.truncated = true
+		data = data[:room]
+	}
+	c.kept += len(data)
+	return data
 }
 
 type RunHandle struct {
@@ -204,6 +228,9 @@ func (c *Command) Stream(ctx context.Context) (*RunHandle, error) {
 	if len(c.argv) == 0 || c.argv[0] == "" {
 		return nil, errors.New("sandbox: empty command")
 	}
+	if c.opts.MaxOutputBytes < 0 {
+		return nil, fmt.Errorf("%w: MaxOutputBytes must not be negative, got %d", ErrInvalidArgument, c.opts.MaxOutputBytes)
+	}
 	runCtx, cancel := context.WithCancel(ctx)
 	stream, started, err := c.openRunStream(runCtx)
 	if err != nil {
@@ -225,7 +252,7 @@ func (c *Command) Stream(ctx context.Context) (*RunHandle, error) {
 		errCh:  make(chan error, 1),
 	}
 	go h.pumpStdin(stdinReader)
-	go h.pumpResponses(stdoutWriter, stderrWriter, c.opts.StreamOnly)
+	go h.pumpResponses(stdoutWriter, stderrWriter, c.opts.StreamOnly, c.opts.MaxOutputBytes)
 	return h, nil
 }
 
@@ -362,11 +389,12 @@ func (h *RunHandle) pumpStdin(r *io.PipeReader) {
 	}
 }
 
-func (h *RunHandle) pumpResponses(stdout, stderr *io.PipeWriter, streamOnly bool) {
+func (h *RunHandle) pumpResponses(stdout, stderr *io.PipeWriter, streamOnly bool, maxOutputBytes int) {
 	defer h.closeRequest()
 	defer stdout.Close()
 	defer stderr.Close()
 	result := &Result{Status: CommandStatusRunning}
+	stdoutCap, stderrCap := outputCap{limit: maxOutputBytes}, outputCap{limit: maxOutputBytes}
 	for {
 		frame, err := h.stream.Receive()
 		if err != nil {
@@ -383,13 +411,13 @@ func (h *RunHandle) pumpResponses(stdout, stderr *io.PipeWriter, streamOnly bool
 		}
 		if data := frame.GetStdout(); len(data) > 0 {
 			if !streamOnly {
-				result.Stdout = append(result.Stdout, data...)
+				result.Stdout = append(result.Stdout, stdoutCap.retain(data)...)
 			}
 			_, _ = stdout.Write(data)
 		}
 		if data := frame.GetStderr(); len(data) > 0 {
 			if !streamOnly {
-				result.Stderr = append(result.Stderr, data...)
+				result.Stderr = append(result.Stderr, stderrCap.retain(data)...)
 			}
 			_, _ = stderr.Write(data)
 		}
@@ -410,6 +438,7 @@ func (h *RunHandle) pumpResponses(stdout, stderr *io.PipeWriter, streamOnly bool
 				}
 				return
 			}
+			result.StdoutTruncated, result.StderrTruncated = stdoutCap.truncated, stderrCap.truncated
 			result.ExitCode = exit.GetExitCode()
 			result.Duration = time.Duration(exit.GetDurationMs()) * time.Millisecond
 			result.Reason = exit.GetReason()

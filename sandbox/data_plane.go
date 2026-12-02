@@ -2,10 +2,8 @@ package sandbox
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,7 +13,6 @@ import (
 	"connectrpc.com/connect"
 	"go.luxor.ai/sandbox/internal/clientinfo"
 	"go.luxor.ai/sandbox/internal/sdkmeta"
-	"golang.org/x/net/http2"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -98,18 +95,7 @@ func dataPlaneReadyContext(parent context.Context, budget time.Duration) (contex
 }
 
 func newDataPlaneHTTPClient(endpoint string) *http.Client {
-	transport := &http2.Transport{
-		// Keep in sync with KEEPALIVE_PING_OPTIONS (TypeScript) and KEEPALIVE_CHANNEL_OPTIONS (Python).
-		ReadIdleTimeout: 30 * time.Second,
-		PingTimeout:     5 * time.Second,
-	}
-	if strings.HasPrefix(endpoint, "http://") {
-		transport.AllowHTTP = true
-		transport.DialTLS = func(network, addr string, _ *tls.Config) (net.Conn, error) {
-			return net.Dial(network, addr)
-		}
-	}
-	return &http.Client{Transport: transport}
+	return &http.Client{Transport: newHTTP2Transport(endpoint)}
 }
 
 func dataPlaneOrigin(endpoint string) (string, error) {
@@ -123,19 +109,25 @@ func dataPlaneOrigin(endpoint string) (string, error) {
 	return parsed.Scheme + "://" + parsed.Host, nil
 }
 
-func (c *Client) acquireDataPlaneHTTPClient(endpoint string) (*http.Client, func(), error) {
+// acquireDataPlaneHTTPClient returns the pooled client for endpoint's host. Lane 0 is the connection every
+// session on the host shares; higher lanes are extra connections parallel transfers spread one file over.
+func (c *Client) acquireDataPlaneHTTPClient(endpoint string, lane int) (*http.Client, func(), error) {
 	origin, err := dataPlaneOrigin(endpoint)
 	if err != nil {
 		return nil, nil, err
 	}
+	key := origin
+	if lane > 0 {
+		key = fmt.Sprintf("%s#lane%d", origin, lane)
+	}
 	c.dataPlanePoolMu.Lock()
-	shared := c.dataPlanePool[origin]
+	shared := c.dataPlanePool[key]
 	if shared == nil {
 		if c.dataPlanePool == nil {
 			c.dataPlanePool = make(map[string]*sharedDataPlaneHTTPClient)
 		}
 		shared = &sharedDataPlaneHTTPClient{client: newDataPlaneHTTPClient(origin)}
-		c.dataPlanePool[origin] = shared
+		c.dataPlanePool[key] = shared
 	}
 	shared.references++
 	c.dataPlanePoolMu.Unlock()
@@ -145,14 +137,14 @@ func (c *Client) acquireDataPlaneHTTPClient(endpoint string) (*http.Client, func
 		once.Do(func() {
 			c.dataPlanePoolMu.Lock()
 			defer c.dataPlanePoolMu.Unlock()
-			if current := c.dataPlanePool[origin]; current != shared {
+			if current := c.dataPlanePool[key]; current != shared {
 				return
 			}
 			shared.references--
 			if shared.references > 0 {
 				return
 			}
-			delete(c.dataPlanePool, origin)
+			delete(c.dataPlanePool, key)
 			if transport, ok := shared.client.Transport.(interface{ CloseIdleConnections() }); ok {
 				transport.CloseIdleConnections()
 			}
@@ -186,7 +178,7 @@ func (c *Client) warmDataPlaneEndpoints(endpoints []string) {
 		if pooled {
 			continue
 		}
-		httpClient, release, err := c.acquireDataPlaneHTTPClient(origin)
+		httpClient, release, err := c.acquireDataPlaneHTTPClient(origin, 0)
 		if err != nil {
 			continue
 		}

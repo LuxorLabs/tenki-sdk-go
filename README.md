@@ -22,6 +22,8 @@ Set `RunOptions{StreamOnly: true}` on `session.Command(...).Stream(ctx)` to rece
 Drain both `handle.Stdout` and `handle.Stderr` concurrently before waiting for completion.
 `handle.Wait()` still returns exit status, timing, and disk metadata, with empty stdout and stderr.
 The default remains output collection, including `Command.Exec`.
+Set `RunOptions{MaxOutputBytes: n}` to keep only the first `n` bytes of each of stdout and stderr in `Result`; the rest is still read and streamed, and `Result.StdoutTruncated` / `Result.StderrTruncated` report dropped output.
+A negative value returns `ErrInvalidArgument` before the command runs.
 
 ## Releasing a session handle
 
@@ -110,6 +112,12 @@ When `WithSticky()` and `WithMaxDuration(...)` are both supplied, sticky takes p
 The returned session contains `STICKY_OVERRIDES_MAX_DURATION`.
 Sticky disables automatic idle pause and remains enabled across manual pause and resume.
 
+Without `WithMaxDuration`, a session times out 30 minutes after creation; activity does not extend it.
+`WithMaxDuration`, and `WithSetMaxDuration` with sticky set to false, are capped at 24 hours and return `MAX_DURATION_CAPPED`.
+One `session.Extend` call adds at most 24 hours; a longer request is truncated without a warning.
+`session.Extend` can be called repeatedly; total lifetime is not capped.
+At timeout, a used session is paused and kept for its pause retention; a never-used or tailnet-attached session is terminated.
+
 ### Tailnet attachment
 
 Wrap a direct auth key so normal string and debug formatting redact it.
@@ -185,8 +193,8 @@ Workspace API keys determine Sandbox scope automatically; ordinary calls do not 
 - `(*Session).Pause(ctx) error`
 - `(*Session).PauseAsync(ctx) error`
 - `(*Session).WaitPaused(ctx, timeout) error` - waits for durable pause completion; pass a non-positive timeout to wait until `ctx` is canceled
-- `(*Session).Resume(ctx) error` - returns once the session is `RUNNING`
-- `(*Session).ResumeAsync(ctx) error`
+- `(*Session).Resume(ctx) error` - returns once the session is `RUNNING`; retries `ErrUnavailable` rejections, such as a paused source still being torn down, for up to 60s
+- `(*Session).ResumeAsync(ctx) error` - retries `ErrUnavailable` rejections like `Resume`
 - `(*Session).WaitResumed(ctx, timeout) error`
 - `(*Session).Close(ctx) error`
 
@@ -194,7 +202,8 @@ Workspace API keys determine Sandbox scope automatically; ordinary calls do not 
 
 `Pause` returns once the session is `PAUSED`: the memory checkpoint is on the host and the RBD rootfs image is finalized.
 Ceph and R2 replication continue in the background after it returns.
-It returns an error carrying the rollback reason if a verified rollback restores `RUNNING`.
+It sends an asynchronous pause request and polls for `PAUSED` for up to 180s or until `ctx` ends, so no RPC is held open while the pause settles.
+It returns `ErrPauseFailed` if a verified rollback restores `RUNNING`.
 `PauseAsync` returns after the service durably accepts the request and moves the session to `PAUSING` on a node that supports asynchronous pause.
 Acceptance does not mean the VM has stopped, so call `WaitPaused` before resuming or relying on the checkpoint.
 It returns when the session reaches `PAUSED`, returns `ErrPauseFailed` if a verified rollback restores `RUNNING`, and respects context cancellation.
@@ -580,6 +589,7 @@ The session keeps the merged copy, so editing or deleting a named policy later d
 - `WithTimeout(time.Duration)` — unbounded when unset
 - `WithEnv(key, value string)`
 - `WithEnvs(map[string]string)` command env overrides
+- `WithMaxOutputBytes(int)` — keep at most this many bytes of each of stdout and stderr in `Result`; `WithOnOutput` still receives every chunk
 
 ### Timeouts
 
@@ -650,6 +660,9 @@ if errors.Is(err, sandbox.ErrSessionNotFound) { ... }
 if errors.Is(err, sandbox.ErrPermissionDenied) { ... }
 if errors.Is(err, sandbox.ErrCommandTimeout) { ... }
 if errors.Is(err, sandbox.ErrMissingAuthToken) { ... }
+if errors.Is(err, sandbox.ErrInvalidArgument) { ... }
+if errors.Is(err, sandbox.ErrUnavailable) { ... }       // transient; *UnavailableError.IsRetryable() is true
+if errors.Is(err, sandbox.ErrSessionTerminated) { ... } // also returned when a wait observes a terminal state
 ```
 
 ## Size helpers

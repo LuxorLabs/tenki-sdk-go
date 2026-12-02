@@ -40,11 +40,11 @@ func TestIsEdgeNotReady(t *testing.T) {
 
 func TestSharedDataPlaneHTTPClientReferenceLifecycle(t *testing.T) {
 	client := &Client{}
-	first, releaseFirst, err := client.acquireDataPlaneHTTPClient("https://node.test/path-a")
+	first, releaseFirst, err := client.acquireDataPlaneHTTPClient("https://node.test/path-a", 0)
 	if err != nil {
 		t.Fatalf("first acquire: %v", err)
 	}
-	second, releaseSecond, err := client.acquireDataPlaneHTTPClient("https://node.test/path-b")
+	second, releaseSecond, err := client.acquireDataPlaneHTTPClient("https://node.test/path-b", 0)
 	if err != nil {
 		t.Fatalf("second acquire: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestWarmDataPlaneEndpointsPoolsCandidateOrigins(t *testing.T) {
 		t.Fatalf("references got %d, want 1 held by the warm", shared.references)
 	}
 
-	reused, release, err := client.acquireDataPlaneHTTPClient("https://warm.invalid/session")
+	reused, release, err := client.acquireDataPlaneHTTPClient("https://warm.invalid/session", 0)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}

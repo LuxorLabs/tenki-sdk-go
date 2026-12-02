@@ -1095,12 +1095,13 @@ func WithSSHKeys(keys []string) CreateOption {
 }
 
 type execConfig struct {
-	args     []string
-	timeout  *time.Duration
-	env      map[string]string
-	dir      string
-	onOutput func(Output)
-	secrets  bool
+	args           []string
+	timeout        *time.Duration
+	env            map[string]string
+	dir            string
+	onOutput       func(Output)
+	maxOutputBytes int
+	secrets        bool
 }
 
 func defaultExecConfig() execConfig {
@@ -1191,6 +1192,14 @@ func WithEnvs(env map[string]string) interface {
 func WithOnOutput(fn func(Output)) ExecOption {
 	return execOptionFunc(func(cfg *execConfig) {
 		cfg.onOutput = fn
+	})
+}
+
+// WithMaxOutputBytes keeps at most n bytes of each of stdout and stderr in the Result; 0 means unlimited.
+// WithOnOutput still receives every chunk, and a negative n fails with ErrInvalidArgument before the command runs.
+func WithMaxOutputBytes(n int) ExecOption {
+	return execOptionFunc(func(cfg *execConfig) {
+		cfg.maxOutputBytes = n
 	})
 }
 

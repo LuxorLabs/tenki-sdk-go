@@ -184,6 +184,16 @@ func TestMapError_TypedMappings(t *testing.T) {
 			err:  connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox session metrics are not configured")),
 			want: ErrInvalidState,
 		},
+		{
+			name: "invalid argument",
+			err:  connect.NewError(connect.CodeInvalidArgument, errors.New("name must be at most 63 characters")),
+			want: ErrInvalidArgument,
+		},
+		{
+			name: "unavailable",
+			err:  connect.NewError(connect.CodeUnavailable, errors.New("paused source is still being torn down, retry shortly")),
+			want: ErrUnavailable,
+		},
 	}
 
 	for _, tc := range tests {
@@ -194,6 +204,48 @@ func TestMapError_TypedMappings(t *testing.T) {
 				t.Fatalf("expected %v, got %v", tc.want, mapped)
 			}
 		})
+	}
+}
+
+func TestMapError_UnavailableIsRetryableAndKeepsConnectCode(t *testing.T) {
+	t.Parallel()
+
+	mapped := mapError(connect.NewError(connect.CodeUnavailable, errors.New("paused source is still being torn down, retry shortly")))
+	var unavailable *UnavailableError
+	if !errors.As(mapped, &unavailable) || !unavailable.IsRetryable() {
+		t.Fatalf("mapped = %#v, want retryable *UnavailableError", mapped)
+	}
+	if connect.CodeOf(mapped) != connect.CodeUnavailable {
+		t.Fatalf("connect code = %v, want unavailable", connect.CodeOf(mapped))
+	}
+	if errors.Is(mapped, ErrSSHUnavailable) {
+		t.Fatal("generic unavailable must not map to ErrSSHUnavailable")
+	}
+	ssh := mapError(connect.NewError(connect.CodeUnavailable, errors.New("failed to open ssh tunnel")))
+	if errors.Is(ssh, ErrUnavailable) {
+		t.Fatalf("ssh unavailable = %v, want only ErrSSHUnavailable", ssh)
+	}
+}
+
+func TestMapError_InvalidArgumentKeepsSpecificMappings(t *testing.T) {
+	t.Parallel()
+
+	mapped := mapError(connect.NewError(connect.CodeInvalidArgument, errors.New("bad request")))
+	if !errors.Is(mapped, ErrInvalidArgument) || connect.CodeOf(mapped) != connect.CodeInvalidArgument {
+		t.Fatalf("mapped = %v, want ErrInvalidArgument wrapping the connect error", mapped)
+	}
+	edge := mapError(connect.NewError(connect.CodeUnimplemented, errors.New("HTTP status 404 Not Found")))
+	if !IsDataPlaneNotReady(edge) || errors.Is(edge, ErrInvalidArgument) {
+		t.Fatalf("edge 404 = %v, want DataPlaneNotReadyError", edge)
+	}
+}
+
+func TestMapError_InvalidArgumentProtocolErrorStaysTransport(t *testing.T) {
+	t.Parallel()
+
+	raw := connect.NewError(connect.CodeInvalidArgument, errors.New("protocol error: incomplete envelope: unexpected EOF"))
+	if mapped := mapError(raw); mapped != error(raw) || errors.Is(mapped, ErrInvalidArgument) {
+		t.Fatalf("mapped = %v, want the raw connect error unchanged", mapped)
 	}
 }
 

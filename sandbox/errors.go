@@ -53,6 +53,8 @@ var (
 	ErrWaitReadyFailed         = errors.New("sandbox: session created but not ready within wait budget")
 	ErrForkFailed              = errors.New("sandbox: fork failed")
 	ErrPaginationStalled       = errors.New("sandbox: pagination token did not advance")
+	ErrInvalidArgument         = errors.New("sandbox: invalid argument")
+	ErrUnavailable             = errors.New("sandbox: service unavailable")
 	ErrIncompleteWrite         = errors.New("sandbox: write incomplete")
 )
 
@@ -64,6 +66,31 @@ var (
 	// ErrStorageConnectionDisabled means Luxor disabled the storage connection; contact support to restore it.
 	ErrStorageConnectionDisabled = errors.New("sandbox: storage connection disabled by Luxor")
 )
+
+// UnavailableError is a transient Unavailable rejection that satisfies errors.Is(err, ErrUnavailable).
+type UnavailableError struct {
+	Err error
+}
+
+func (e *UnavailableError) Error() string {
+	if e == nil || e.Err == nil {
+		return ErrUnavailable.Error()
+	}
+	return ErrUnavailable.Error() + ": " + e.Err.Error()
+}
+
+func (e *UnavailableError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+func (e *UnavailableError) Is(target error) bool {
+	return target == ErrUnavailable
+}
+
+func (e *UnavailableError) IsRetryable() bool { return true }
 
 // WaitReadyFailedError carries a session admitted before its readiness wait failed.
 type WaitReadyFailedError struct {
@@ -298,8 +325,8 @@ func (e *PrimitiveTimeoutError) Error() string {
 }
 
 // SessionTerminatedError means the platform tore the sandbox session down while
-// the stream was open — the command did not finish, so the caller can retry on a
-// fresh session. Cause is the machine-readable termination cause, e.g.
+// a stream or wait was open — the operation did not finish, so the caller can
+// retry on a fresh session. Cause is the machine-readable termination cause, e.g.
 // "guest_agent_liveness". It satisfies errors.Is(err, ErrSessionTerminated) so
 // callers written against the sentinel keep working.
 type SessionTerminatedError struct {
@@ -489,49 +516,13 @@ func mapError(err error) error {
 		}
 		return fmt.Errorf("%w: %w", ErrQuotaExceeded, err)
 	case connect.CodeFailedPrecondition:
-		switch {
-		case strings.Contains(msg, "disabled by luxor"), strings.Contains(msg, "disabled by tenki"):
-			return fmt.Errorf("%w: %w", ErrStorageConnectionDisabled, err)
-		case strings.Contains(msg, "snapshot not yet durable"):
-			return fmt.Errorf("%w: %w", ErrSnapshotNotDurable, err)
-		case strings.Contains(msg, "template build already in progress"), strings.Contains(msg, "build in progress"):
-			return fmt.Errorf("%w: %w", ErrTemplateBuildInProgress, err)
-		case strings.Contains(msg, "terminated"):
-			return fmt.Errorf("%w: %w", ErrSessionTerminated, err)
-		case gitFailureRe.MatchString(connectErr.Message()):
-			msg := connectErr.Message()
-			var exitCode *int
-			if m := gitExitCodeRe.FindStringSubmatch(msg); m != nil {
-				if n, convErr := strconv.Atoi(m[1]); convErr == nil {
-					exitCode = &n
-				}
-			}
-			stderr := ""
-			if m := gitStderrRe.FindStringSubmatch(msg); m != nil {
-				stderr = m[1]
-			}
-			return &GitOperationFailedError{
-				Message:   msg,
-				Stderr:    stderr,
-				ExitCode:  exitCode,
-				Retryable: transientGitRe.MatchString(msg) && !terminalGitRe.MatchString(msg),
-				Err:       err,
-			}
-		case strings.Contains(msg, "sync_pending"), strings.Contains(msg, "sync pending"):
-			return fmt.Errorf("%w: %w", ErrVolumeSyncPending, err)
-		case strings.Contains(msg, "volume is attached") || strings.Contains(msg, "volume is in use"):
-			return fmt.Errorf("%w: %w", ErrVolumeInUse, err)
-		case strings.Contains(msg, "inbound access is disabled"):
-			return fmt.Errorf("%w: %w", ErrInboundDisabled, err)
-		case strings.Contains(msg, "ssh"):
-			return fmt.Errorf("%w: %w", ErrSSHUnavailable, err)
-		case strings.Contains(msg, "already running"):
-			return fmt.Errorf("%w: %w", ErrInvalidState, err)
-		case strings.Contains(msg, "not ready"):
-			return fmt.Errorf("%w: %w", ErrInvalidState, err)
-		default:
-			return fmt.Errorf("%w: %w", ErrInvalidState, err)
+		return failedPreconditionError(msg, connectErr.Message(), err)
+	case connect.CodeInvalidArgument:
+		// connect-go codes a GOAWAY-cut stream "protocol error: incomplete envelope"; that is transport, not a bad argument.
+		if strings.Contains(msg, "protocol error") {
+			return err
 		}
+		return fmt.Errorf("%w: %w", ErrInvalidArgument, err)
 	case connect.CodeAborted:
 		if strings.Contains(msg, "cancelled by a detach") {
 			return fmt.Errorf("%w: %w", ErrStorageMountAttachCancelled, err)
@@ -544,7 +535,7 @@ func mapError(err error) error {
 		if strings.Contains(msg, "ssh") {
 			return fmt.Errorf("%w: %w", ErrSSHUnavailable, err)
 		}
-		return err
+		return &UnavailableError{Err: err}
 	default:
 		return err
 	}
@@ -592,4 +583,53 @@ func mapWriteError(err error) error {
 // incompleteWriteError reports a write the sandbox acknowledged without saving every byte sent.
 func incompleteWriteError(path string, sent, written int64) error {
 	return fmt.Errorf("%w: %s: sent %d bytes, sandbox wrote %d", ErrIncompleteWrite, path, sent, written)
+}
+
+func gitOperationError(msg string, err error) error {
+	var exitCode *int
+	if m := gitExitCodeRe.FindStringSubmatch(msg); m != nil {
+		if n, convErr := strconv.Atoi(m[1]); convErr == nil {
+			exitCode = &n
+		}
+	}
+	stderr := ""
+	if m := gitStderrRe.FindStringSubmatch(msg); m != nil {
+		stderr = m[1]
+	}
+	return &GitOperationFailedError{
+		Message:   msg,
+		Stderr:    stderr,
+		ExitCode:  exitCode,
+		Retryable: transientGitRe.MatchString(msg) && !terminalGitRe.MatchString(msg),
+		Err:       err,
+	}
+}
+
+func failedPreconditionError(msg, message string, err error) error {
+	switch {
+	case strings.Contains(msg, "disabled by luxor"), strings.Contains(msg, "disabled by tenki"):
+		return fmt.Errorf("%w: %w", ErrStorageConnectionDisabled, err)
+	case strings.Contains(msg, "snapshot not yet durable"):
+		return fmt.Errorf("%w: %w", ErrSnapshotNotDurable, err)
+	case strings.Contains(msg, "template build already in progress"), strings.Contains(msg, "build in progress"):
+		return fmt.Errorf("%w: %w", ErrTemplateBuildInProgress, err)
+	case strings.Contains(msg, "terminated"):
+		return fmt.Errorf("%w: %w", ErrSessionTerminated, err)
+	case gitFailureRe.MatchString(message):
+		return gitOperationError(message, err)
+	case strings.Contains(msg, "sync_pending"), strings.Contains(msg, "sync pending"):
+		return fmt.Errorf("%w: %w", ErrVolumeSyncPending, err)
+	case strings.Contains(msg, "volume is attached") || strings.Contains(msg, "volume is in use"):
+		return fmt.Errorf("%w: %w", ErrVolumeInUse, err)
+	case strings.Contains(msg, "inbound access is disabled"):
+		return fmt.Errorf("%w: %w", ErrInboundDisabled, err)
+	case strings.Contains(msg, "ssh"):
+		return fmt.Errorf("%w: %w", ErrSSHUnavailable, err)
+	case strings.Contains(msg, "already running"):
+		return fmt.Errorf("%w: %w", ErrInvalidState, err)
+	case strings.Contains(msg, "not ready"):
+		return fmt.Errorf("%w: %w", ErrInvalidState, err)
+	default:
+		return fmt.Errorf("%w: %w", ErrInvalidState, err)
+	}
 }

@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 
 	"connectrpc.com/connect"
 	sandboxv1 "go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1"
+	"go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1/sandboxv1connect"
 )
 
 type FileInfo struct {
@@ -220,6 +222,98 @@ func (s *Session) List(ctx context.Context, path string, opts ...ListOptions) ([
 		})
 	}
 	return entries, nil
+}
+
+const (
+	parallelReadLanes        = 8
+	parallelReadMinPartBytes = 8 << 20
+	// Larger files are read over one stream instead of allocating the size the sandbox reports up front.
+	parallelReadMaxBytes = 1 << 30
+)
+
+// readFileParallel reads size bytes of path as byte ranges over several data-plane connections at once.
+// ok is false when a range failed, or the file changed during the read, so the caller can fall back to one stream.
+func (s *Session) readFileParallel(ctx context.Context, path string, size int64) (data []byte, ok bool, err error) {
+	// Each lane opens the path itself, so a replace between their opens would mix two versions of the file.
+	before, err := s.Stat(ctx, path)
+	if err != nil || before.Size != size {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, false, mapError(ctxErr)
+		}
+		return nil, false, nil
+	}
+	lanes := int(min(parallelReadLanes, max(1, (size+parallelReadMinPartBytes-1)/parallelReadMinPartBytes)))
+	clients, err := s.dataPlaneLaneClients(ctx, lanes)
+	if err != nil {
+		return nil, false, err
+	}
+	part := (size + int64(len(clients)) - 1) / int64(len(clients))
+	buf := make([]byte, size)
+	parent := ctx
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		wg     sync.WaitGroup
+		failed atomic.Bool
+	)
+	abandon := func() {
+		failed.Store(true)
+		cancel()
+	}
+	for lane, dp := range clients {
+		offset := int64(lane) * part
+		end := min(size, offset+part)
+		if offset >= end {
+			continue
+		}
+		wg.Go(func() {
+			if !s.readFileRange(ctx, dp, path, size, buf, offset, end) {
+				abandon()
+			}
+		})
+	}
+	wg.Wait()
+	if err := parent.Err(); err != nil {
+		return nil, false, mapError(err)
+	}
+	if failed.Load() {
+		return nil, false, nil
+	}
+	after, err := s.Stat(parent, path)
+	if err != nil || after.Size != size || after.ModifiedUnixNs != before.ModifiedUnixNs {
+		return nil, false, nil
+	}
+	return buf, true, nil
+}
+
+// readFileRange fills buf[offset:end] from one ranged stream; false means the range failed or the file size changed.
+func (s *Session) readFileRange(
+	ctx context.Context,
+	dp sandboxv1connect.SandboxSessionDataPlaneServiceClient,
+	path string,
+	size int64,
+	buf []byte,
+	offset, end int64,
+) bool {
+	req := &sandboxv1.ReadFileStreamRequest{SessionId: s.ID, Path: path, Offset: offset, Length: end - offset}
+	stream, err := dp.ReadFileStream(ctx, connect.NewRequest(&sandboxv1.SandboxSessionDataPlaneServiceReadFileStreamRequest{Request: req}))
+	if err != nil {
+		return false
+	}
+	defer func() { _ = stream.Close() }()
+	at := offset
+	for stream.Receive() {
+		frame := stream.Msg().GetResponse()
+		chunk := frame.GetData()
+		if frame.GetTotalSize() != size || at+int64(len(chunk)) > end {
+			return false
+		}
+		at += int64(copy(buf[at:], chunk))
+		if frame.GetEof() {
+			break
+		}
+	}
+	return stream.Err() == nil && at == end
 }
 
 // maxUnaryFileBytes is the data plane's unary ReadFile/WriteFile limit; larger content goes over the stream RPCs.
