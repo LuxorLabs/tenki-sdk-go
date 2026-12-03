@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
@@ -122,6 +123,8 @@ type Session struct {
 	// dataPlaneLanes are extra connections to the data-plane host (lane i+1) for parallel transfers.
 	dataPlaneLanes        []sandboxv1connect.SandboxSessionDataPlaneServiceClient
 	dataPlaneLaneReleases []func()
+	// parallelWritesUnavailable is set once this sandbox refused a parallel write, so later large writes use one stream.
+	parallelWritesUnavailable atomic.Bool
 
 	// renewalDones carries the exit signal of every renewal loop not yet waited
 	// for, so a caller can wait for them to be gone rather than only signalled.
@@ -1747,9 +1750,22 @@ func (s *Session) Extend(ctx context.Context, additional time.Duration) error {
 // WriteFile writes content into a file inside the session; content above 32 MiB goes over WriteFileStream.
 func (s *Session) WriteFile(ctx context.Context, path string, data []byte) error {
 	if len(data) > maxUnaryFileBytes {
-		mode, err := s.overwriteMode(ctx, path)
+		mode, parallel, err := s.largeWriteTarget(ctx, path)
 		if err != nil {
 			return err
+		}
+		// Only a server that advertises parts may get them: an older one writes each part as the whole file.
+		if parallel && !s.parallelWritesUnavailable.Load() {
+			outcome, err := s.writeFileParallel(ctx, path, data, mode)
+			if err != nil {
+				return err
+			}
+			if outcome == parallelWriteDone {
+				return nil
+			}
+			if outcome == parallelWriteUnsupported {
+				s.parallelWritesUnavailable.Store(true)
+			}
 		}
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()

@@ -49,6 +49,12 @@ const (
 	// WorkspaceVariablesServiceDeleteVariableProcedure is the fully-qualified name of the
 	// WorkspaceVariablesService's DeleteVariable RPC.
 	WorkspaceVariablesServiceDeleteVariableProcedure = "/tenki.cloud.workspace.v1beta1.WorkspaceVariablesService/DeleteVariable"
+	// WorkspaceVariablesServiceStartVariableImportProcedure is the fully-qualified name of the
+	// WorkspaceVariablesService's StartVariableImport RPC.
+	WorkspaceVariablesServiceStartVariableImportProcedure = "/tenki.cloud.workspace.v1beta1.WorkspaceVariablesService/StartVariableImport"
+	// WorkspaceVariablesServiceGetVariableImportProcedure is the fully-qualified name of the
+	// WorkspaceVariablesService's GetVariableImport RPC.
+	WorkspaceVariablesServiceGetVariableImportProcedure = "/tenki.cloud.workspace.v1beta1.WorkspaceVariablesService/GetVariableImport"
 )
 
 // WorkspaceVariablesServiceClient is a client for the
@@ -59,6 +65,8 @@ type WorkspaceVariablesServiceClient interface {
 	GetVariable(context.Context, *connect.Request[v1beta1.GetVariableRequest]) (*connect.Response[v1beta1.GetVariableResponse], error)
 	ListVariables(context.Context, *connect.Request[v1beta1.ListVariablesRequest]) (*connect.Response[v1beta1.ListVariablesResponse], error)
 	DeleteVariable(context.Context, *connect.Request[v1beta1.DeleteVariableRequest]) (*connect.Response[v1beta1.DeleteVariableResponse], error)
+	StartVariableImport(context.Context, *connect.Request[v1beta1.StartVariableImportRequest]) (*connect.Response[v1beta1.StartVariableImportResponse], error)
+	GetVariableImport(context.Context, *connect.Request[v1beta1.GetVariableImportRequest]) (*connect.Response[v1beta1.GetVariableImportResponse], error)
 }
 
 // NewWorkspaceVariablesServiceClient constructs a client for the
@@ -103,16 +111,30 @@ func NewWorkspaceVariablesServiceClient(httpClient connect.HTTPClient, baseURL s
 			connect.WithSchema(workspaceVariablesServiceMethods.ByName("DeleteVariable")),
 			connect.WithClientOptions(opts...),
 		),
+		startVariableImport: connect.NewClient[v1beta1.StartVariableImportRequest, v1beta1.StartVariableImportResponse](
+			httpClient,
+			baseURL+WorkspaceVariablesServiceStartVariableImportProcedure,
+			connect.WithSchema(workspaceVariablesServiceMethods.ByName("StartVariableImport")),
+			connect.WithClientOptions(opts...),
+		),
+		getVariableImport: connect.NewClient[v1beta1.GetVariableImportRequest, v1beta1.GetVariableImportResponse](
+			httpClient,
+			baseURL+WorkspaceVariablesServiceGetVariableImportProcedure,
+			connect.WithSchema(workspaceVariablesServiceMethods.ByName("GetVariableImport")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // workspaceVariablesServiceClient implements WorkspaceVariablesServiceClient.
 type workspaceVariablesServiceClient struct {
-	createVariable *connect.Client[v1beta1.CreateVariableRequest, v1beta1.CreateVariableResponse]
-	updateVariable *connect.Client[v1beta1.UpdateVariableRequest, v1beta1.UpdateVariableResponse]
-	getVariable    *connect.Client[v1beta1.GetVariableRequest, v1beta1.GetVariableResponse]
-	listVariables  *connect.Client[v1beta1.ListVariablesRequest, v1beta1.ListVariablesResponse]
-	deleteVariable *connect.Client[v1beta1.DeleteVariableRequest, v1beta1.DeleteVariableResponse]
+	createVariable      *connect.Client[v1beta1.CreateVariableRequest, v1beta1.CreateVariableResponse]
+	updateVariable      *connect.Client[v1beta1.UpdateVariableRequest, v1beta1.UpdateVariableResponse]
+	getVariable         *connect.Client[v1beta1.GetVariableRequest, v1beta1.GetVariableResponse]
+	listVariables       *connect.Client[v1beta1.ListVariablesRequest, v1beta1.ListVariablesResponse]
+	deleteVariable      *connect.Client[v1beta1.DeleteVariableRequest, v1beta1.DeleteVariableResponse]
+	startVariableImport *connect.Client[v1beta1.StartVariableImportRequest, v1beta1.StartVariableImportResponse]
+	getVariableImport   *connect.Client[v1beta1.GetVariableImportRequest, v1beta1.GetVariableImportResponse]
 }
 
 // CreateVariable calls tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.CreateVariable.
@@ -140,6 +162,18 @@ func (c *workspaceVariablesServiceClient) DeleteVariable(ctx context.Context, re
 	return c.deleteVariable.CallUnary(ctx, req)
 }
 
+// StartVariableImport calls
+// tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.StartVariableImport.
+func (c *workspaceVariablesServiceClient) StartVariableImport(ctx context.Context, req *connect.Request[v1beta1.StartVariableImportRequest]) (*connect.Response[v1beta1.StartVariableImportResponse], error) {
+	return c.startVariableImport.CallUnary(ctx, req)
+}
+
+// GetVariableImport calls
+// tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.GetVariableImport.
+func (c *workspaceVariablesServiceClient) GetVariableImport(ctx context.Context, req *connect.Request[v1beta1.GetVariableImportRequest]) (*connect.Response[v1beta1.GetVariableImportResponse], error) {
+	return c.getVariableImport.CallUnary(ctx, req)
+}
+
 // WorkspaceVariablesServiceHandler is an implementation of the
 // tenki.cloud.workspace.v1beta1.WorkspaceVariablesService service.
 type WorkspaceVariablesServiceHandler interface {
@@ -148,6 +182,8 @@ type WorkspaceVariablesServiceHandler interface {
 	GetVariable(context.Context, *connect.Request[v1beta1.GetVariableRequest]) (*connect.Response[v1beta1.GetVariableResponse], error)
 	ListVariables(context.Context, *connect.Request[v1beta1.ListVariablesRequest]) (*connect.Response[v1beta1.ListVariablesResponse], error)
 	DeleteVariable(context.Context, *connect.Request[v1beta1.DeleteVariableRequest]) (*connect.Response[v1beta1.DeleteVariableResponse], error)
+	StartVariableImport(context.Context, *connect.Request[v1beta1.StartVariableImportRequest]) (*connect.Response[v1beta1.StartVariableImportResponse], error)
+	GetVariableImport(context.Context, *connect.Request[v1beta1.GetVariableImportRequest]) (*connect.Response[v1beta1.GetVariableImportResponse], error)
 }
 
 // NewWorkspaceVariablesServiceHandler builds an HTTP handler from the service implementation. It
@@ -187,6 +223,18 @@ func NewWorkspaceVariablesServiceHandler(svc WorkspaceVariablesServiceHandler, o
 		connect.WithSchema(workspaceVariablesServiceMethods.ByName("DeleteVariable")),
 		connect.WithHandlerOptions(opts...),
 	)
+	workspaceVariablesServiceStartVariableImportHandler := connect.NewUnaryHandler(
+		WorkspaceVariablesServiceStartVariableImportProcedure,
+		svc.StartVariableImport,
+		connect.WithSchema(workspaceVariablesServiceMethods.ByName("StartVariableImport")),
+		connect.WithHandlerOptions(opts...),
+	)
+	workspaceVariablesServiceGetVariableImportHandler := connect.NewUnaryHandler(
+		WorkspaceVariablesServiceGetVariableImportProcedure,
+		svc.GetVariableImport,
+		connect.WithSchema(workspaceVariablesServiceMethods.ByName("GetVariableImport")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/tenki.cloud.workspace.v1beta1.WorkspaceVariablesService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case WorkspaceVariablesServiceCreateVariableProcedure:
@@ -199,6 +247,10 @@ func NewWorkspaceVariablesServiceHandler(svc WorkspaceVariablesServiceHandler, o
 			workspaceVariablesServiceListVariablesHandler.ServeHTTP(w, r)
 		case WorkspaceVariablesServiceDeleteVariableProcedure:
 			workspaceVariablesServiceDeleteVariableHandler.ServeHTTP(w, r)
+		case WorkspaceVariablesServiceStartVariableImportProcedure:
+			workspaceVariablesServiceStartVariableImportHandler.ServeHTTP(w, r)
+		case WorkspaceVariablesServiceGetVariableImportProcedure:
+			workspaceVariablesServiceGetVariableImportHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -226,4 +278,12 @@ func (UnimplementedWorkspaceVariablesServiceHandler) ListVariables(context.Conte
 
 func (UnimplementedWorkspaceVariablesServiceHandler) DeleteVariable(context.Context, *connect.Request[v1beta1.DeleteVariableRequest]) (*connect.Response[v1beta1.DeleteVariableResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.DeleteVariable is not implemented"))
+}
+
+func (UnimplementedWorkspaceVariablesServiceHandler) StartVariableImport(context.Context, *connect.Request[v1beta1.StartVariableImportRequest]) (*connect.Response[v1beta1.StartVariableImportResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.StartVariableImport is not implemented"))
+}
+
+func (UnimplementedWorkspaceVariablesServiceHandler) GetVariableImport(context.Context, *connect.Request[v1beta1.GetVariableImportRequest]) (*connect.Response[v1beta1.GetVariableImportResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.GetVariableImport is not implemented"))
 }

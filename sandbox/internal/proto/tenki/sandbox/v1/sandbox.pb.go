@@ -11550,7 +11550,12 @@ type WriteFileStreamStart struct {
 	Truncate  bool                   `protobuf:"varint,4,opt,name=truncate,proto3" json:"truncate,omitempty"`
 	Sync      bool                   `protobuf:"varint,5,opt,name=sync,proto3" json:"sync,omitempty"`
 	// Writes outside the guest workdir, as root; the session user already has passwordless sudo.
-	Privileged    bool `protobuf:"varint,6,opt,name=privileged,proto3" json:"privileged,omitempty"`
+	Privileged bool `protobuf:"varint,6,opt,name=privileged,proto3" json:"privileged,omitempty"`
+	// Marks this stream as one part of a parallel write. Parts that share upload_id write their bytes at
+	// offset into one temp file, which is renamed to path once total_size bytes have arrived. truncate is ignored.
+	UploadId      string `protobuf:"bytes,7,opt,name=upload_id,json=uploadId,proto3" json:"upload_id,omitempty"`
+	Offset        int64  `protobuf:"varint,8,opt,name=offset,proto3" json:"offset,omitempty"`
+	TotalSize     int64  `protobuf:"varint,9,opt,name=total_size,json=totalSize,proto3" json:"total_size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -11627,10 +11632,35 @@ func (x *WriteFileStreamStart) GetPrivileged() bool {
 	return false
 }
 
+func (x *WriteFileStreamStart) GetUploadId() string {
+	if x != nil {
+		return x.UploadId
+	}
+	return ""
+}
+
+func (x *WriteFileStreamStart) GetOffset() int64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+func (x *WriteFileStreamStart) GetTotalSize() int64 {
+	if x != nil {
+		return x.TotalSize
+	}
+	return 0
+}
+
 type WriteFileStreamResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	BytesWritten  int64                  `protobuf:"varint,1,opt,name=bytes_written,json=bytesWritten,proto3" json:"bytes_written,omitempty"`
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	BytesWritten int64                  `protobuf:"varint,1,opt,name=bytes_written,json=bytesWritten,proto3" json:"bytes_written,omitempty"`
+	Path         string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// Echoes the part's upload_id; a server without parallel writes leaves it empty and wrote the part as a whole file.
+	UploadId string `protobuf:"bytes,3,opt,name=upload_id,json=uploadId,proto3" json:"upload_id,omitempty"`
+	// True on the part whose bytes completed the upload and renamed it to path.
+	Committed     bool `protobuf:"varint,4,opt,name=committed,proto3" json:"committed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -11677,6 +11707,20 @@ func (x *WriteFileStreamResponse) GetPath() string {
 		return x.Path
 	}
 	return ""
+}
+
+func (x *WriteFileStreamResponse) GetUploadId() string {
+	if x != nil {
+		return x.UploadId
+	}
+	return ""
+}
+
+func (x *WriteFileStreamResponse) GetCommitted() bool {
+	if x != nil {
+		return x.Committed
+	}
+	return false
 }
 
 type StatRequest struct {
@@ -11740,8 +11784,10 @@ type StatResponse struct {
 	IsDir          bool                   `protobuf:"varint,5,opt,name=is_dir,json=isDir,proto3" json:"is_dir,omitempty"`
 	IsSymlink      bool                   `protobuf:"varint,6,opt,name=is_symlink,json=isSymlink,proto3" json:"is_symlink,omitempty"`
 	SymlinkTarget  string                 `protobuf:"bytes,7,opt,name=symlink_target,json=symlinkTarget,proto3" json:"symlink_target,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// True when the server accepts WriteFileStreamStart parts (upload_id); older servers leave it false.
+	SupportsParallelFileWrites bool `protobuf:"varint,8,opt,name=supports_parallel_file_writes,json=supportsParallelFileWrites,proto3" json:"supports_parallel_file_writes,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *StatResponse) Reset() {
@@ -11821,6 +11867,13 @@ func (x *StatResponse) GetSymlinkTarget() string {
 		return x.SymlinkTarget
 	}
 	return ""
+}
+
+func (x *StatResponse) GetSupportsParallelFileWrites() bool {
+	if x != nil {
+		return x.SupportsParallelFileWrites
+	}
+	return false
 }
 
 type MkdirRequest struct {
@@ -20024,7 +20077,7 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\x16WriteFileStreamRequest\x12>\n" +
 	"\x05start\x18\x01 \x01(\v2&.tenki.sandbox.v1.WriteFileStreamStartH\x00R\x05start\x12\x14\n" +
 	"\x04data\x18\x02 \x01(\fH\x00R\x04dataB\t\n" +
-	"\apayload\"\xc0\x01\n" +
+	"\apayload\"\x94\x02\n" +
 	"\x14WriteFileStreamStart\x12'\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12\x1b\n" +
@@ -20034,14 +20087,20 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\x04sync\x18\x05 \x01(\bR\x04sync\x12\x1e\n" +
 	"\n" +
 	"privileged\x18\x06 \x01(\bR\n" +
-	"privileged\"R\n" +
+	"privileged\x12\x1b\n" +
+	"\tupload_id\x18\a \x01(\tR\buploadId\x12\x16\n" +
+	"\x06offset\x18\b \x01(\x03R\x06offset\x12\x1d\n" +
+	"\n" +
+	"total_size\x18\t \x01(\x03R\ttotalSize\"\x8d\x01\n" +
 	"\x17WriteFileStreamResponse\x12#\n" +
 	"\rbytes_written\x18\x01 \x01(\x03R\fbytesWritten\x12\x12\n" +
-	"\x04path\x18\x02 \x01(\tR\x04path\"S\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x1b\n" +
+	"\tupload_id\x18\x03 \x01(\tR\buploadId\x12\x1c\n" +
+	"\tcommitted\x18\x04 \x01(\bR\tcommitted\"S\n" +
 	"\vStatRequest\x12'\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12\x1b\n" +
-	"\x04path\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x04path\"\xd5\x01\n" +
+	"\x04path\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x04path\"\x98\x02\n" +
 	"\fStatResponse\x12\x16\n" +
 	"\x06exists\x18\x01 \x01(\bR\x06exists\x12\x12\n" +
 	"\x04size\x18\x02 \x01(\x03R\x04size\x12\x12\n" +
@@ -20050,7 +20109,8 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\x06is_dir\x18\x05 \x01(\bR\x05isDir\x12\x1d\n" +
 	"\n" +
 	"is_symlink\x18\x06 \x01(\bR\tisSymlink\x12%\n" +
-	"\x0esymlink_target\x18\a \x01(\tR\rsymlinkTarget\"\x86\x01\n" +
+	"\x0esymlink_target\x18\a \x01(\tR\rsymlinkTarget\x12A\n" +
+	"\x1dsupports_parallel_file_writes\x18\b \x01(\bR\x1asupportsParallelFileWrites\"\x86\x01\n" +
 	"\fMkdirRequest\x12'\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12\x1b\n" +

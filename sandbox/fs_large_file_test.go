@@ -28,6 +28,25 @@ type largeFileDataPlane struct {
 	rangeReads    int
 	// reportedSizeDelta makes ranged reads report a different file size, as if the file changed mid-read.
 	reportedSizeDelta int64
+	// ignoreUploads answers parts like a server that predates parallel writes; refuseParallel like an old guest.
+	ignoreUploads  bool
+	refuseParallel bool
+	// legacyStat stats like a server that predates parallel writes, which never advertises them.
+	legacyStat bool
+	// failWholeFileStreams fails every write stream that is not a part, leaving the file as it was.
+	failWholeFileStreams bool
+	// failParts fails every part as if its connection dropped; onPart runs when a part arrives.
+	failParts bool
+	onPart    func()
+	// neverCommit and commitEveryPart misreport which part committed the upload.
+	neverCommit     bool
+	commitEveryPart bool
+	// statDir stats the path as a directory; statErr fails every stat.
+	statDir        bool
+	statErr        error
+	parallelParts  int
+	upload         []byte
+	uploadReceived int64
 	// failRanges makes ranged reads past the first range fail, as if their connection dropped.
 	failRanges bool
 	// failStreams makes every ReadFileStream fail, ranged or whole-file.
@@ -39,6 +58,8 @@ type largeFileDataPlane struct {
 	// fileMode is the existing file's stat mode; zero means none exists until content is set, which stats as 0644.
 	fileMode        uint32
 	streamStartMode uint32
+	// startModes holds the mode of every write stream's start frame, parallel parts included.
+	startModes []uint32
 	// replacedDuringRead gives every stat a new mtime, as if the file were replaced between stats.
 	replacedDuringRead bool
 	stats              int64
@@ -50,6 +71,9 @@ func (d *largeFileDataPlane) Stat(context.Context,
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.stats++
+	if d.statErr != nil {
+		return nil, d.statErr
+	}
 	modified := int64(1)
 	if d.replacedDuringRead {
 		modified = d.stats
@@ -59,7 +83,10 @@ func (d *largeFileDataPlane) Stat(context.Context,
 		mode = 0o644
 	}
 	return connect.NewResponse(&sandboxv1.SandboxSessionDataPlaneServiceStatResponse{
-		Response: &sandboxv1.StatResponse{Exists: mode != 0, Mode: mode, Size: int64(len(d.content)), ModifiedUnixNs: modified},
+		Response: &sandboxv1.StatResponse{
+			Exists: mode != 0 || d.statDir, IsDir: d.statDir, Mode: mode, Size: int64(len(d.content)), ModifiedUnixNs: modified,
+			SupportsParallelFileWrites: !d.legacyStat,
+		},
 	}), nil
 }
 
@@ -83,29 +110,61 @@ func (d *largeFileDataPlane) WriteFile(_ context.Context,
 func (d *largeFileDataPlane) WriteFileStream(_ context.Context,
 	stream *connect.ClientStream[sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamRequest],
 ) (*connect.Response[sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamResponse], error) {
+	var start *sandboxv1.WriteFileStreamStart
 	var content []byte
 	maxFrame := 0
 	startMode := uint32(0)
 	for stream.Receive() {
-		if start := stream.Msg().GetFrame().GetStart(); start != nil {
-			startMode = start.GetMode()
+		frame := stream.Msg().GetFrame()
+		if s := frame.GetStart(); s != nil {
+			start = s
+			startMode = s.GetMode()
+			continue
 		}
-		data := stream.Msg().GetFrame().GetData()
-		maxFrame = max(maxFrame, len(data))
-		content = append(content, data...)
+		maxFrame = max(maxFrame, len(frame.GetData()))
+		content = append(content, frame.GetData()...)
 	}
 	if err := stream.Err(); err != nil {
 		return nil, err
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.streamWrites++
-	d.maxFrameBytes = maxFrame
+	d.maxFrameBytes = max(d.maxFrameBytes, maxFrame)
 	d.streamStartMode = startMode
+	d.startModes = append(d.startModes, startMode)
+	resp := &sandboxv1.WriteFileStreamResponse{BytesWritten: int64(len(content))}
+	if start.GetUploadId() != "" && !d.ignoreUploads {
+		if d.onPart != nil {
+			d.onPart()
+		}
+		if d.failParts {
+			return nil, connect.NewError(connect.CodeUnavailable, errors.New("connection reset by peer"))
+		}
+		if d.refuseParallel {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(
+				"this sandbox's guest agent does not support parallel file writes; create the sandbox again from a current image"))
+		}
+		d.parallelParts++
+		if d.upload == nil {
+			d.upload = make([]byte, start.GetTotalSize())
+		}
+		copy(d.upload[start.GetOffset():], content)
+		d.uploadReceived += int64(len(content))
+		resp.UploadId = start.GetUploadId()
+		if d.neverCommit || d.commitEveryPart {
+			resp.Committed = d.commitEveryPart
+		} else if d.uploadReceived == start.GetTotalSize() {
+			d.content, d.upload, d.uploadReceived = d.upload, nil, 0
+			resp.Committed = true
+		}
+		return connect.NewResponse(&sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamResponse{Response: resp}), nil
+	}
+	if d.failWholeFileStreams && start.GetUploadId() == "" {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("connection reset by peer"))
+	}
+	d.streamWrites++
 	d.content = content
-	return connect.NewResponse(&sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamResponse{
-		Response: &sandboxv1.WriteFileStreamResponse{BytesWritten: int64(len(content))},
-	}), nil
+	return connect.NewResponse(&sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamResponse{Response: resp}), nil
 }
 
 func (d *largeFileDataPlane) ReadFile(context.Context,
@@ -187,8 +246,9 @@ func TestFilesAboveTheUnaryLimitRoundTripOverStreams(t *testing.T) {
 	if err := session.WriteFile(t.Context(), "/home/tenki/big", data); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
-	if dp.unaryWrites != 0 || dp.streamWrites != 1 {
-		t.Fatalf("unary writes = %d, stream writes = %d; want the stream RPC only", dp.unaryWrites, dp.streamWrites)
+	if dp.unaryWrites != 0 || dp.streamWrites != 0 || dp.parallelParts != 5 {
+		t.Fatalf("unary writes = %d, whole-file streams = %d, parallel parts = %d; want 5 parallel parts",
+			dp.unaryWrites, dp.streamWrites, dp.parallelParts)
 	}
 	if dp.maxFrameBytes > writeStreamFrameBytes {
 		t.Fatalf("largest frame = %d bytes, want at most %d", dp.maxFrameBytes, writeStreamFrameBytes)
@@ -228,6 +288,40 @@ func TestLargeWriteKeepsAnExistingFilesMode(t *testing.T) {
 				t.Fatalf("stream start mode = %o, want %o", dp.streamStartMode, tc.want)
 			}
 		})
+	}
+}
+
+func TestParallelWriteKeepsAnExistingFilesMode(t *testing.T) {
+	data := bytes.Repeat([]byte("x"), maxUnaryFileBytes+1)
+	for _, path := range []struct {
+		name   string
+		refuse bool
+	}{{"parallel parts", false}, {"single-stream fallback", true}} {
+		for _, tc := range []struct {
+			name     string
+			fileMode uint32
+			want     uint32
+		}{
+			{name: "new file", fileMode: 0, want: 0o644},
+			{name: "existing 0600 file", fileMode: 0o600, want: 0o600},
+			{name: "existing setuid file", fileMode: uint32(os.ModeSetuid) | 0o750, want: 0o750},
+		} {
+			t.Run(path.name+"/"+tc.name, func(t *testing.T) {
+				dp := &largeFileDataPlane{fileMode: tc.fileMode, refuseParallel: path.refuse}
+				session := newLargeFileSession(t, dp)
+				if err := session.WriteFile(t.Context(), "/home/tenki/big", data); err != nil {
+					t.Fatalf("WriteFile: %v", err)
+				}
+				if !path.refuse && dp.parallelParts < 2 {
+					t.Fatalf("parallel parts = %d, want the write split across lanes", dp.parallelParts)
+				}
+				for i, mode := range dp.startModes {
+					if mode != tc.want {
+						t.Fatalf("stream %d start mode = %o, want %o (all modes %o)", i, mode, tc.want, dp.startModes)
+					}
+				}
+			})
+		}
 	}
 }
 
@@ -370,6 +464,184 @@ func TestDataPlaneLanesUseTheirOwnPooledClients(t *testing.T) {
 	}
 	if lane != sameLane {
 		t.Fatal("two sessions on lane 1 of one host got different pools")
+	}
+}
+
+func Test_Session_largeWriteTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		dp           *largeFileDataPlane
+		wantMode     uint32
+		wantParallel bool
+		wantErr      string
+	}{
+		{
+			name:    "When_the_stat_fails_then_should_return_error",
+			dp:      &largeFileDataPlane{statErr: connect.NewError(connect.CodeUnavailable, errors.New("connection reset by peer"))},
+			wantErr: "connection reset by peer",
+		},
+		{
+			name:         "When_the_file_is_missing_then_should_use_0644_and_the_advertised_support",
+			dp:           &largeFileDataPlane{},
+			wantMode:     0o644,
+			wantParallel: true,
+		},
+		{
+			name:         "When_the_path_is_a_directory_then_should_use_0644",
+			dp:           &largeFileDataPlane{statDir: true},
+			wantMode:     0o644,
+			wantParallel: true,
+		},
+		{
+			name:         "When_the_file_exists_then_should_keep_its_permission_bits",
+			dp:           &largeFileDataPlane{fileMode: uint32(os.ModeSetuid) | 0o750},
+			wantMode:     0o750,
+			wantParallel: true,
+		},
+		{
+			name:         "When_the_server_predates_parallel_writes_then_should_report_no_support",
+			dp:           &largeFileDataPlane{fileMode: 0o600, legacyStat: true},
+			wantMode:     0o600,
+			wantParallel: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mode, parallel, err := newLargeFileSession(t, tc.dp).largeWriteTarget(t.Context(), "/home/tenki/big")
+			if gotErr := fmt.Sprint(err); (tc.wantErr == "") != (err == nil) || !strings.Contains(gotErr, tc.wantErr) {
+				t.Fatalf("largeWriteTarget error = %v, want %q", err, tc.wantErr)
+			}
+			if mode != tc.wantMode || parallel != tc.wantParallel {
+				t.Fatalf("largeWriteTarget = (%o, %t), want (%o, %t)", mode, parallel, tc.wantMode, tc.wantParallel)
+			}
+		})
+	}
+}
+
+func Test_Session_WriteFile(t *testing.T) {
+	previous := []byte("previous content")
+	data := bytes.Repeat([]byte("0123456789abcdef"), (maxUnaryFileBytes+3<<20)/16)
+	for _, tc := range []struct {
+		name            string
+		dp              *largeFileDataPlane
+		wantErr         string
+		wantContent     []byte
+		wantParts       int
+		wantWholeWrites int
+		cancelOnPart    bool
+	}{
+		{
+			name:            "When_the_server_advertises_parallel_writes_then_should_write_the_file_as_parts",
+			dp:              &largeFileDataPlane{content: previous},
+			wantContent:     data,
+			wantParts:       5,
+			wantWholeWrites: 0,
+		},
+		{
+			name:            "When_the_server_predates_parallel_writes_then_should_write_one_stream_without_sending_parts",
+			dp:              &largeFileDataPlane{content: previous, legacyStat: true, ignoreUploads: true},
+			wantContent:     data,
+			wantParts:       0,
+			wantWholeWrites: 1,
+		},
+		{
+			name:            "When_the_single_stream_fails_on_a_server_that_predates_parallel_writes_then_should_keep_the_previous_content",
+			dp:              &largeFileDataPlane{content: previous, legacyStat: true, ignoreUploads: true, failWholeFileStreams: true},
+			wantErr:         "connection reset by peer",
+			wantContent:     previous,
+			wantParts:       0,
+			wantWholeWrites: 0,
+		},
+		{
+			name:            "When_the_guest_refuses_parts_then_should_rewrite_the_whole_file_in_one_stream",
+			dp:              &largeFileDataPlane{content: previous, refuseParallel: true},
+			wantContent:     data,
+			wantParts:       0,
+			wantWholeWrites: 1,
+		},
+		{
+			name:            "When_a_part_fails_then_should_rewrite_the_whole_file_in_one_stream",
+			dp:              &largeFileDataPlane{content: previous, failParts: true},
+			wantContent:     data,
+			wantParts:       0,
+			wantWholeWrites: 1,
+		},
+		{
+			name:            "When_no_part_commits_the_upload_then_should_rewrite_the_whole_file_in_one_stream",
+			dp:              &largeFileDataPlane{content: previous, neverCommit: true},
+			wantContent:     data,
+			wantParts:       5,
+			wantWholeWrites: 1,
+		},
+		{
+			name:            "When_several_parts_report_a_commit_then_should_return_error",
+			dp:              &largeFileDataPlane{content: previous, commitEveryPart: true},
+			wantErr:         "did not commit the parallel write exactly once",
+			wantContent:     previous,
+			wantParts:       5,
+			wantWholeWrites: 0,
+		},
+		{
+			name:            "When_the_caller_cancels_during_the_parts_then_should_return_the_cancellation_without_a_fallback",
+			dp:              &largeFileDataPlane{content: previous},
+			cancelOnPart:    true,
+			wantErr:         "context canceled",
+			wantContent:     previous,
+			wantParts:       0,
+			wantWholeWrites: 0,
+		},
+		{
+			name:            "When_an_advertising_server_ignores_the_upload_fields_then_should_rewrite_the_whole_file_in_one_stream",
+			dp:              &largeFileDataPlane{content: previous, ignoreUploads: true},
+			wantContent:     data,
+			wantParts:       0,
+			wantWholeWrites: 6,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.cancelOnPart {
+				tc.dp.onPart, tc.dp.failParts = cancel, true
+			}
+			session := newLargeFileSession(t, tc.dp)
+			err := session.WriteFile(ctx, "/home/tenki/big", data)
+			if gotErr := fmt.Sprint(err); (tc.wantErr == "") != (err == nil) || !strings.Contains(gotErr, tc.wantErr) {
+				t.Fatalf("WriteFile error = %v, want %q", err, tc.wantErr)
+			}
+			if !bytes.Equal(tc.dp.content, tc.wantContent) {
+				t.Fatalf("file holds %d bytes, want the %d expected bytes", len(tc.dp.content), len(tc.wantContent))
+			}
+			if tc.dp.parallelParts != tc.wantParts || tc.dp.streamWrites != tc.wantWholeWrites {
+				t.Fatalf("parallel parts = %d, whole-file streams = %d; want %d and %d",
+					tc.dp.parallelParts, tc.dp.streamWrites, tc.wantParts, tc.wantWholeWrites)
+			}
+		})
+	}
+}
+
+func TestWriteFileSkipsPartsAfterTheSandboxRefusedThem(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		dp   *largeFileDataPlane
+	}{
+		{name: "When_the_server_ignores_the_upload_fields_then_should_skip_parts_on_later_writes", dp: &largeFileDataPlane{ignoreUploads: true}},
+		{name: "When_the_guest_refuses_parts_then_should_skip_parts_on_later_writes", dp: &largeFileDataPlane{refuseParallel: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dp := tc.dp
+			session := newLargeFileSession(t, dp)
+			data := bytes.Repeat([]byte("0123456789abcdef"), (maxUnaryFileBytes+3<<20)/16)
+			if err := session.WriteFile(t.Context(), "/home/tenki/big", data); err != nil {
+				t.Fatalf("WriteFile: %v", err)
+			}
+			before := dp.streamWrites
+			if err := session.WriteFile(t.Context(), "/home/tenki/big", data); err != nil {
+				t.Fatalf("second WriteFile: %v", err)
+			}
+			if dp.streamWrites != before+1 {
+				t.Fatalf("whole-file streams went %d -> %d; want later writes to skip the parallel attempt", before, dp.streamWrites)
+			}
+		})
 	}
 }
 

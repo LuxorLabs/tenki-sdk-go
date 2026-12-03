@@ -2,9 +2,12 @@ package sandbox
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -112,22 +115,147 @@ func (s *Session) WriteStream(ctx context.Context, path string, opts ...WriteStr
 	if err != nil {
 		return nil, err
 	}
+	return s.openWriteStream(ctx, dp, path, cfg, nil)
+}
+
+// writePart marks a write stream as one part of a parallel write.
+type writePart struct {
+	uploadID  string
+	offset    int64
+	totalSize int64
+}
+
+// openWriteStream starts a write stream on dp: a whole file, or one part of a parallel write.
+func (s *Session) openWriteStream(
+	ctx context.Context, dp sandboxv1connect.SandboxSessionDataPlaneServiceClient, path string, cfg WriteStreamOptions, part *writePart,
+) (*fileStreamWriter, error) {
+	start := &sandboxv1.WriteFileStreamStart{
+		SessionId:  s.ID,
+		Path:       path,
+		Mode:       cfg.Mode,
+		Truncate:   cfg.Truncate,
+		Sync:       cfg.Sync,
+		Privileged: cfg.Privileged,
+	}
+	if part != nil {
+		start.UploadId, start.Offset, start.TotalSize = part.uploadID, part.offset, part.totalSize
+	}
 	stream := dp.WriteFileStream(ctx)
 	if err := stream.Send(&sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamRequest{Frame: &sandboxv1.WriteFileStreamRequest{
-		Payload: &sandboxv1.WriteFileStreamRequest_Start{
-			Start: &sandboxv1.WriteFileStreamStart{
-				SessionId:  s.ID,
-				Path:       path,
-				Mode:       cfg.Mode,
-				Truncate:   cfg.Truncate,
-				Sync:       cfg.Sync,
-				Privileged: cfg.Privileged,
-			},
-		},
+		Payload: &sandboxv1.WriteFileStreamRequest_Start{Start: start},
 	}}); err != nil {
 		return nil, mapWriteError(err)
 	}
 	return &fileStreamWriter{stream: stream, path: path}, nil
+}
+
+// parallelWriteOutcome tells the caller to write one stream on anything but done: unsupported when the sandbox wrote
+// a part as the whole file, so the file must be written again; part failed when the upload was not committed.
+type parallelWriteOutcome int
+
+const (
+	parallelWriteDone parallelWriteOutcome = iota
+	parallelWriteUnsupported
+	parallelWriteSingleLane
+	parallelWritePartFailed
+)
+
+// writeFileParallel writes data as concurrent parts over several data-plane connections; the sandbox assembles
+// them in one temp file and renames it into place once every part has arrived.
+func (s *Session) writeFileParallel(ctx context.Context, path string, data []byte, mode uint32) (parallelWriteOutcome, error) {
+	size := int64(len(data))
+	clients, err := s.dataPlaneLaneClients(ctx, parallelLaneCount(size))
+	if err != nil {
+		return 0, err
+	}
+	if len(clients) < 2 {
+		return parallelWriteSingleLane, nil
+	}
+	uploadID, err := newUploadID()
+	if err != nil {
+		return 0, err
+	}
+	partBytes := (size + int64(len(clients)) - 1) / int64(len(clients))
+	laneCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		wg        sync.WaitGroup
+		errOnce   sync.Once
+		firstErr  error
+		mu        sync.Mutex
+		responses []*sandboxv1.WriteFileStreamResponse
+	)
+	for lane, dp := range clients {
+		offset := int64(lane) * partBytes
+		end := min(size, offset+partBytes)
+		if offset >= end {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp, err := s.writePartTo(laneCtx, dp, path, data[offset:end], mode, &writePart{uploadID: uploadID, offset: offset, totalSize: size})
+			if err != nil {
+				errOnce.Do(func() { firstErr = err; cancel() })
+				return
+			}
+			mu.Lock()
+			responses = append(responses, resp)
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return 0, mapError(ctxErr)
+		}
+		if strings.Contains(firstErr.Error(), "does not support parallel file writes") {
+			return parallelWriteUnsupported, nil
+		}
+		return parallelWritePartFailed, nil
+	}
+	committed := 0
+	for _, resp := range responses {
+		if resp.GetUploadId() != uploadID {
+			return parallelWriteUnsupported, nil
+		}
+		if resp.GetCommitted() {
+			committed++
+		}
+	}
+	// Fall back to one stream when no part committed: the upload was never renamed into place.
+	if committed == 0 {
+		return parallelWritePartFailed, nil
+	}
+	if committed != 1 {
+		return 0, fmt.Errorf("%w: %s: the sandbox did not commit the parallel write exactly once", ErrIncompleteWrite, path)
+	}
+	return parallelWriteDone, nil
+}
+
+func (s *Session) writePartTo(
+	ctx context.Context, dp sandboxv1connect.SandboxSessionDataPlaneServiceClient, path string, data []byte, mode uint32, part *writePart,
+) (*sandboxv1.WriteFileStreamResponse, error) {
+	w, err := s.openWriteStream(ctx, dp, path, WriteStreamOptions{Mode: mode, Truncate: true}, part)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := w.Write(data); err != nil {
+		_ = w.Close()
+		return nil, err
+	}
+	if err := w.Close(); err != nil {
+		return nil, err
+	}
+	return w.result, nil
+}
+
+func newUploadID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
 }
 
 func (s *Session) Stat(ctx context.Context, path string) (*FileInfo, error) {
@@ -225,11 +353,15 @@ func (s *Session) List(ctx context.Context, path string, opts ...ListOptions) ([
 }
 
 const (
-	parallelReadLanes        = 8
-	parallelReadMinPartBytes = 8 << 20
+	parallelLanes        = 8
+	parallelMinPartBytes = 8 << 20
 	// Larger files are read over one stream instead of allocating the size the sandbox reports up front.
 	parallelReadMaxBytes = 1 << 30
 )
+
+func parallelLaneCount(size int64) int {
+	return int(min(parallelLanes, max(1, (size+parallelMinPartBytes-1)/parallelMinPartBytes)))
+}
 
 // readFileParallel reads size bytes of path as byte ranges over several data-plane connections at once.
 // ok is false when a range failed, or the file changed during the read, so the caller can fall back to one stream.
@@ -242,8 +374,7 @@ func (s *Session) readFileParallel(ctx context.Context, path string, size int64)
 		}
 		return nil, false, nil
 	}
-	lanes := int(min(parallelReadLanes, max(1, (size+parallelReadMinPartBytes-1)/parallelReadMinPartBytes)))
-	clients, err := s.dataPlaneLaneClients(ctx, lanes)
+	clients, err := s.dataPlaneLaneClients(ctx, parallelLaneCount(size))
 	if err != nil {
 		return nil, false, err
 	}
@@ -322,20 +453,25 @@ const maxUnaryFileBytes = 32 << 20
 // writeStreamFrameBytes bounds one WriteFileStream data frame, matching the guest's 1 MiB read-stream chunks.
 const writeStreamFrameBytes = 1 << 20
 
-// overwriteMode keeps an existing file's permission bits, which unary WriteFile preserves but WriteFileStream's
-// temp-and-rename replaces with the requested mode.
-func (s *Session) overwriteMode(ctx context.Context, path string) (uint32, error) {
-	info, err := s.Stat(ctx, path)
-	if errors.Is(err, ErrFileNotFound) {
-		return 0o644, nil
-	}
+// largeWriteTarget returns the mode a large write keeps, an existing file's permission bits as unary WriteFile does,
+// and whether the server accepts parallel write parts.
+func (s *Session) largeWriteTarget(ctx context.Context, path string) (mode uint32, parallel bool, err error) {
+	dp, err := s.dataPlane(ctx)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	if info.IsDir {
-		return 0o644, nil
+	resp, err := dp.Stat(ctx, connect.NewRequest(&sandboxv1.SandboxSessionDataPlaneServiceStatRequest{Request: &sandboxv1.StatRequest{
+		SessionId: s.ID,
+		Path:      path,
+	}}))
+	if err != nil {
+		return 0, false, mapError(err)
 	}
-	return info.Mode & 0o777, nil
+	stat := resp.Msg.GetResponse()
+	if !stat.GetExists() || stat.GetIsDir() {
+		return 0o644, stat.GetSupportsParallelFileWrites(), nil
+	}
+	return stat.GetMode() & 0o777, stat.GetSupportsParallelFileWrites(), nil
 }
 
 type fileStreamWriter struct {
@@ -345,6 +481,7 @@ type fileStreamWriter struct {
 	sent   int64
 	closed bool
 	err    error
+	result *sandboxv1.WriteFileStreamResponse
 }
 
 func (w *fileStreamWriter) Write(p []byte) (int, error) {
@@ -398,6 +535,8 @@ func (w *fileStreamWriter) closeLocked() error {
 		w.err = mapWriteError(err)
 	case resp.Msg.GetResponse().GetBytesWritten() != w.sent:
 		w.err = incompleteWriteError(w.path, w.sent, resp.Msg.GetResponse().GetBytesWritten())
+	default:
+		w.result = resp.Msg.GetResponse()
 	}
 	return w.err
 }

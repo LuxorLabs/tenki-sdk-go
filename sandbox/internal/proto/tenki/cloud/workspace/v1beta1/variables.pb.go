@@ -124,6 +124,113 @@ func (VariableSortField) EnumDescriptor() ([]byte, []int) {
 	return file_tenki_cloud_workspace_v1beta1_variables_proto_rawDescGZIP(), []int{1}
 }
 
+type VariableImportState int32
+
+const (
+	VariableImportState_VARIABLE_IMPORT_STATE_UNSPECIFIED VariableImportState = 0
+	// Waiting for the import workflow to report.
+	VariableImportState_VARIABLE_IMPORT_STATE_PENDING   VariableImportState = 1
+	VariableImportState_VARIABLE_IMPORT_STATE_SUCCEEDED VariableImportState = 2
+	// The workflow did not report before the import expired.
+	VariableImportState_VARIABLE_IMPORT_STATE_EXPIRED VariableImportState = 3
+)
+
+// Enum value maps for VariableImportState.
+var (
+	VariableImportState_name = map[int32]string{
+		0: "VARIABLE_IMPORT_STATE_UNSPECIFIED",
+		1: "VARIABLE_IMPORT_STATE_PENDING",
+		2: "VARIABLE_IMPORT_STATE_SUCCEEDED",
+		3: "VARIABLE_IMPORT_STATE_EXPIRED",
+	}
+	VariableImportState_value = map[string]int32{
+		"VARIABLE_IMPORT_STATE_UNSPECIFIED": 0,
+		"VARIABLE_IMPORT_STATE_PENDING":     1,
+		"VARIABLE_IMPORT_STATE_SUCCEEDED":   2,
+		"VARIABLE_IMPORT_STATE_EXPIRED":     3,
+	}
+)
+
+func (x VariableImportState) Enum() *VariableImportState {
+	p := new(VariableImportState)
+	*p = x
+	return p
+}
+
+func (x VariableImportState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (VariableImportState) Descriptor() protoreflect.EnumDescriptor {
+	return file_tenki_cloud_workspace_v1beta1_variables_proto_enumTypes[2].Descriptor()
+}
+
+func (VariableImportState) Type() protoreflect.EnumType {
+	return &file_tenki_cloud_workspace_v1beta1_variables_proto_enumTypes[2]
+}
+
+func (x VariableImportState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use VariableImportState.Descriptor instead.
+func (VariableImportState) EnumDescriptor() ([]byte, []int) {
+	return file_tenki_cloud_workspace_v1beta1_variables_proto_rawDescGZIP(), []int{2}
+}
+
+type SkippedVariableCode int32
+
+const (
+	SkippedVariableCode_SKIPPED_VARIABLE_CODE_UNSPECIFIED SkippedVariableCode = 0
+	// The repository already has a variable of this name in Luxor.
+	SkippedVariableCode_SKIPPED_VARIABLE_CODE_ALREADY_EXISTS SkippedVariableCode = 1
+	SkippedVariableCode_SKIPPED_VARIABLE_CODE_INVALID_NAME   SkippedVariableCode = 2
+	SkippedVariableCode_SKIPPED_VARIABLE_CODE_INVALID_VALUE  SkippedVariableCode = 3
+)
+
+// Enum value maps for SkippedVariableCode.
+var (
+	SkippedVariableCode_name = map[int32]string{
+		0: "SKIPPED_VARIABLE_CODE_UNSPECIFIED",
+		1: "SKIPPED_VARIABLE_CODE_ALREADY_EXISTS",
+		2: "SKIPPED_VARIABLE_CODE_INVALID_NAME",
+		3: "SKIPPED_VARIABLE_CODE_INVALID_VALUE",
+	}
+	SkippedVariableCode_value = map[string]int32{
+		"SKIPPED_VARIABLE_CODE_UNSPECIFIED":    0,
+		"SKIPPED_VARIABLE_CODE_ALREADY_EXISTS": 1,
+		"SKIPPED_VARIABLE_CODE_INVALID_NAME":   2,
+		"SKIPPED_VARIABLE_CODE_INVALID_VALUE":  3,
+	}
+)
+
+func (x SkippedVariableCode) Enum() *SkippedVariableCode {
+	p := new(SkippedVariableCode)
+	*p = x
+	return p
+}
+
+func (x SkippedVariableCode) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SkippedVariableCode) Descriptor() protoreflect.EnumDescriptor {
+	return file_tenki_cloud_workspace_v1beta1_variables_proto_enumTypes[3].Descriptor()
+}
+
+func (SkippedVariableCode) Type() protoreflect.EnumType {
+	return &file_tenki_cloud_workspace_v1beta1_variables_proto_enumTypes[3]
+}
+
+func (x SkippedVariableCode) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SkippedVariableCode.Descriptor instead.
+func (SkippedVariableCode) EnumDescriptor() ([]byte, []int) {
+	return file_tenki_cloud_workspace_v1beta1_variables_proto_rawDescGZIP(), []int{3}
+}
+
 // A plain-text configuration value for CI jobs and sandboxes. Unlike a secret, its value can be read back.
 type Variable struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
@@ -853,6 +960,442 @@ func (x *DeleteVariableResponse) GetVariable() *Variable {
 	return nil
 }
 
+// Copies the Actions variables a GitHub repository's workflows can read into repository variables of that repository.
+type VariableImport struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	WorkspaceId string                 `protobuf:"bytes,2,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	Repository  string                 `protobuf:"bytes,3,opt,name=repository,proto3" json:"repository,omitempty"`
+	// Temporary branch that holds the import workflow.
+	Branch    string                 `protobuf:"bytes,4,opt,name=branch,proto3" json:"branch,omitempty"`
+	State     VariableImportState    `protobuf:"varint,5,opt,name=state,proto3,enum=tenki.cloud.workspace.v1beta1.VariableImportState" json:"state,omitempty"`
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	Imported  []string               `protobuf:"bytes,8,rep,name=imported,proto3" json:"imported,omitempty"`
+	// Existing repository variables given GitHub's value; their descriptions stay.
+	Overwritten []string           `protobuf:"bytes,9,rep,name=overwritten,proto3" json:"overwritten,omitempty"`
+	Skipped     []*SkippedVariable `protobuf:"bytes,10,rep,name=skipped,proto3" json:"skipped,omitempty"`
+	// The repository's environments; their variables are not imported.
+	Environments []string `protobuf:"bytes,11,rep,name=environments,proto3" json:"environments,omitempty"`
+	// GitHub could not list the repository's environments, so environments is empty even if it has some.
+	EnvironmentsUnknown bool `protobuf:"varint,12,opt,name=environments_unknown,json=environmentsUnknown,proto3" json:"environments_unknown,omitempty"`
+	// The import workflow's run on GitHub, once the run exists.
+	RunUrl string `protobuf:"bytes,13,opt,name=run_url,json=runUrl,proto3" json:"run_url,omitempty"`
+	// GitHub holds the run until someone with write access approves it in the browser.
+	AwaitingApproval bool `protobuf:"varint,14,opt,name=awaiting_approval,json=awaitingApproval,proto3" json:"awaiting_approval,omitempty"`
+	// GitHub's status of the run, such as queued, in_progress, or completed.
+	RunStatus string `protobuf:"bytes,15,opt,name=run_status,json=runStatus,proto3" json:"run_status,omitempty"`
+	// GitHub's conclusion of a completed run, such as success or failure.
+	RunConclusion string `protobuf:"bytes,16,opt,name=run_conclusion,json=runConclusion,proto3" json:"run_conclusion,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VariableImport) Reset() {
+	*x = VariableImport{}
+	mi := &file_tenki_cloud_workspace_v1beta1_variables_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VariableImport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VariableImport) ProtoMessage() {}
+
+func (x *VariableImport) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_cloud_workspace_v1beta1_variables_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VariableImport.ProtoReflect.Descriptor instead.
+func (*VariableImport) Descriptor() ([]byte, []int) {
+	return file_tenki_cloud_workspace_v1beta1_variables_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *VariableImport) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *VariableImport) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *VariableImport) GetRepository() string {
+	if x != nil {
+		return x.Repository
+	}
+	return ""
+}
+
+func (x *VariableImport) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
+}
+
+func (x *VariableImport) GetState() VariableImportState {
+	if x != nil {
+		return x.State
+	}
+	return VariableImportState_VARIABLE_IMPORT_STATE_UNSPECIFIED
+}
+
+func (x *VariableImport) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *VariableImport) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+func (x *VariableImport) GetImported() []string {
+	if x != nil {
+		return x.Imported
+	}
+	return nil
+}
+
+func (x *VariableImport) GetOverwritten() []string {
+	if x != nil {
+		return x.Overwritten
+	}
+	return nil
+}
+
+func (x *VariableImport) GetSkipped() []*SkippedVariable {
+	if x != nil {
+		return x.Skipped
+	}
+	return nil
+}
+
+func (x *VariableImport) GetEnvironments() []string {
+	if x != nil {
+		return x.Environments
+	}
+	return nil
+}
+
+func (x *VariableImport) GetEnvironmentsUnknown() bool {
+	if x != nil {
+		return x.EnvironmentsUnknown
+	}
+	return false
+}
+
+func (x *VariableImport) GetRunUrl() string {
+	if x != nil {
+		return x.RunUrl
+	}
+	return ""
+}
+
+func (x *VariableImport) GetAwaitingApproval() bool {
+	if x != nil {
+		return x.AwaitingApproval
+	}
+	return false
+}
+
+func (x *VariableImport) GetRunStatus() string {
+	if x != nil {
+		return x.RunStatus
+	}
+	return ""
+}
+
+func (x *VariableImport) GetRunConclusion() string {
+	if x != nil {
+		return x.RunConclusion
+	}
+	return ""
+}
+
+type SkippedVariable struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// For people to read; clients act on code.
+	Reason        string              `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	Code          SkippedVariableCode `protobuf:"varint,3,opt,name=code,proto3,enum=tenki.cloud.workspace.v1beta1.SkippedVariableCode" json:"code,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SkippedVariable) Reset() {
+	*x = SkippedVariable{}
+	mi := &file_tenki_cloud_workspace_v1beta1_variables_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SkippedVariable) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SkippedVariable) ProtoMessage() {}
+
+func (x *SkippedVariable) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_cloud_workspace_v1beta1_variables_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SkippedVariable.ProtoReflect.Descriptor instead.
+func (*SkippedVariable) Descriptor() ([]byte, []int) {
+	return file_tenki_cloud_workspace_v1beta1_variables_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *SkippedVariable) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SkippedVariable) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+func (x *SkippedVariable) GetCode() SkippedVariableCode {
+	if x != nil {
+		return x.Code
+	}
+	return SkippedVariableCode_SKIPPED_VARIABLE_CODE_UNSPECIFIED
+}
+
+type StartVariableImportRequest struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	// Full name (owner/name) of a GitHub repository the Luxor GitHub App is installed on.
+	Repository string `protobuf:"bytes,2,opt,name=repository,proto3" json:"repository,omitempty"`
+	// Replaces the values of repository variables that already exist instead of skipping them.
+	Overwrite     bool `protobuf:"varint,3,opt,name=overwrite,proto3" json:"overwrite,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartVariableImportRequest) Reset() {
+	*x = StartVariableImportRequest{}
+	mi := &file_tenki_cloud_workspace_v1beta1_variables_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartVariableImportRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartVariableImportRequest) ProtoMessage() {}
+
+func (x *StartVariableImportRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_cloud_workspace_v1beta1_variables_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartVariableImportRequest.ProtoReflect.Descriptor instead.
+func (*StartVariableImportRequest) Descriptor() ([]byte, []int) {
+	return file_tenki_cloud_workspace_v1beta1_variables_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *StartVariableImportRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *StartVariableImportRequest) GetRepository() string {
+	if x != nil {
+		return x.Repository
+	}
+	return ""
+}
+
+func (x *StartVariableImportRequest) GetOverwrite() bool {
+	if x != nil {
+		return x.Overwrite
+	}
+	return false
+}
+
+type StartVariableImportResponse struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	VariableImport *VariableImport        `protobuf:"bytes,1,opt,name=variable_import,json=variableImport,proto3" json:"variable_import,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *StartVariableImportResponse) Reset() {
+	*x = StartVariableImportResponse{}
+	mi := &file_tenki_cloud_workspace_v1beta1_variables_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartVariableImportResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartVariableImportResponse) ProtoMessage() {}
+
+func (x *StartVariableImportResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_cloud_workspace_v1beta1_variables_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartVariableImportResponse.ProtoReflect.Descriptor instead.
+func (*StartVariableImportResponse) Descriptor() ([]byte, []int) {
+	return file_tenki_cloud_workspace_v1beta1_variables_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *StartVariableImportResponse) GetVariableImport() *VariableImport {
+	if x != nil {
+		return x.VariableImport
+	}
+	return nil
+}
+
+type GetVariableImportRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId   string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	ImportId      string                 `protobuf:"bytes,2,opt,name=import_id,json=importId,proto3" json:"import_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetVariableImportRequest) Reset() {
+	*x = GetVariableImportRequest{}
+	mi := &file_tenki_cloud_workspace_v1beta1_variables_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetVariableImportRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetVariableImportRequest) ProtoMessage() {}
+
+func (x *GetVariableImportRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_cloud_workspace_v1beta1_variables_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetVariableImportRequest.ProtoReflect.Descriptor instead.
+func (*GetVariableImportRequest) Descriptor() ([]byte, []int) {
+	return file_tenki_cloud_workspace_v1beta1_variables_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *GetVariableImportRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *GetVariableImportRequest) GetImportId() string {
+	if x != nil {
+		return x.ImportId
+	}
+	return ""
+}
+
+type GetVariableImportResponse struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	VariableImport *VariableImport        `protobuf:"bytes,1,opt,name=variable_import,json=variableImport,proto3" json:"variable_import,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *GetVariableImportResponse) Reset() {
+	*x = GetVariableImportResponse{}
+	mi := &file_tenki_cloud_workspace_v1beta1_variables_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetVariableImportResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetVariableImportResponse) ProtoMessage() {}
+
+func (x *GetVariableImportResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_cloud_workspace_v1beta1_variables_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetVariableImportResponse.ProtoReflect.Descriptor instead.
+func (*GetVariableImportResponse) Descriptor() ([]byte, []int) {
+	return file_tenki_cloud_workspace_v1beta1_variables_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *GetVariableImportResponse) GetVariableImport() *VariableImport {
+	if x != nil {
+		return x.VariableImport
+	}
+	return nil
+}
+
 var File_tenki_cloud_workspace_v1beta1_variables_proto protoreflect.FileDescriptor
 
 const file_tenki_cloud_workspace_v1beta1_variables_proto_rawDesc = "" +
@@ -924,7 +1467,47 @@ const file_tenki_cloud_workspace_v1beta1_variables_proto_rawDesc = "" +
 	"\vvariable_id\x18\x02 \x01(\tR\n" +
 	"variableId\"]\n" +
 	"\x16DeleteVariableResponse\x12C\n" +
-	"\bvariable\x18\x01 \x01(\v2'.tenki.cloud.workspace.v1beta1.VariableR\bvariable*\x88\x01\n" +
+	"\bvariable\x18\x01 \x01(\v2'.tenki.cloud.workspace.v1beta1.VariableR\bvariable\"\xa6\x05\n" +
+	"\x0eVariableImport\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
+	"\fworkspace_id\x18\x02 \x01(\tR\vworkspaceId\x12\x1e\n" +
+	"\n" +
+	"repository\x18\x03 \x01(\tR\n" +
+	"repository\x12\x16\n" +
+	"\x06branch\x18\x04 \x01(\tR\x06branch\x12H\n" +
+	"\x05state\x18\x05 \x01(\x0e22.tenki.cloud.workspace.v1beta1.VariableImportStateR\x05state\x129\n" +
+	"\n" +
+	"created_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
+	"\n" +
+	"expires_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x1a\n" +
+	"\bimported\x18\b \x03(\tR\bimported\x12 \n" +
+	"\voverwritten\x18\t \x03(\tR\voverwritten\x12H\n" +
+	"\askipped\x18\n" +
+	" \x03(\v2..tenki.cloud.workspace.v1beta1.SkippedVariableR\askipped\x12\"\n" +
+	"\fenvironments\x18\v \x03(\tR\fenvironments\x121\n" +
+	"\x14environments_unknown\x18\f \x01(\bR\x13environmentsUnknown\x12\x17\n" +
+	"\arun_url\x18\r \x01(\tR\x06runUrl\x12+\n" +
+	"\x11awaiting_approval\x18\x0e \x01(\bR\x10awaitingApproval\x12\x1d\n" +
+	"\n" +
+	"run_status\x18\x0f \x01(\tR\trunStatus\x12%\n" +
+	"\x0erun_conclusion\x18\x10 \x01(\tR\rrunConclusion\"\x85\x01\n" +
+	"\x0fSkippedVariable\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12F\n" +
+	"\x04code\x18\x03 \x01(\x0e22.tenki.cloud.workspace.v1beta1.SkippedVariableCodeR\x04code\"}\n" +
+	"\x1aStartVariableImportRequest\x12!\n" +
+	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1e\n" +
+	"\n" +
+	"repository\x18\x02 \x01(\tR\n" +
+	"repository\x12\x1c\n" +
+	"\toverwrite\x18\x03 \x01(\bR\toverwrite\"u\n" +
+	"\x1bStartVariableImportResponse\x12V\n" +
+	"\x0fvariable_import\x18\x01 \x01(\v2-.tenki.cloud.workspace.v1beta1.VariableImportR\x0evariableImport\"Z\n" +
+	"\x18GetVariableImportRequest\x12!\n" +
+	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1b\n" +
+	"\timport_id\x18\x02 \x01(\tR\bimportId\"s\n" +
+	"\x19GetVariableImportResponse\x12V\n" +
+	"\x0fvariable_import\x18\x01 \x01(\v2-.tenki.cloud.workspace.v1beta1.VariableImportR\x0evariableImport*\x88\x01\n" +
 	"\x14VariableAvailability\x12%\n" +
 	"!VARIABLE_AVAILABILITY_UNSPECIFIED\x10\x00\x12#\n" +
 	"\x1fVARIABLE_AVAILABILITY_WORKSPACE\x10\x01\x12$\n" +
@@ -932,13 +1515,25 @@ const file_tenki_cloud_workspace_v1beta1_variables_proto_rawDesc = "" +
 	"\x11VariableSortField\x12#\n" +
 	"\x1fVARIABLE_SORT_FIELD_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18VARIABLE_SORT_FIELD_NAME\x10\x01\x12\"\n" +
-	"\x1eVARIABLE_SORT_FIELD_UPDATED_AT\x10\x022\x8a\x05\n" +
+	"\x1eVARIABLE_SORT_FIELD_UPDATED_AT\x10\x02*\xa7\x01\n" +
+	"\x13VariableImportState\x12%\n" +
+	"!VARIABLE_IMPORT_STATE_UNSPECIFIED\x10\x00\x12!\n" +
+	"\x1dVARIABLE_IMPORT_STATE_PENDING\x10\x01\x12#\n" +
+	"\x1fVARIABLE_IMPORT_STATE_SUCCEEDED\x10\x02\x12!\n" +
+	"\x1dVARIABLE_IMPORT_STATE_EXPIRED\x10\x03*\xb7\x01\n" +
+	"\x13SkippedVariableCode\x12%\n" +
+	"!SKIPPED_VARIABLE_CODE_UNSPECIFIED\x10\x00\x12(\n" +
+	"$SKIPPED_VARIABLE_CODE_ALREADY_EXISTS\x10\x01\x12&\n" +
+	"\"SKIPPED_VARIABLE_CODE_INVALID_NAME\x10\x02\x12'\n" +
+	"#SKIPPED_VARIABLE_CODE_INVALID_VALUE\x10\x032\xa2\a\n" +
 	"\x19WorkspaceVariablesService\x12}\n" +
 	"\x0eCreateVariable\x124.tenki.cloud.workspace.v1beta1.CreateVariableRequest\x1a5.tenki.cloud.workspace.v1beta1.CreateVariableResponse\x12}\n" +
 	"\x0eUpdateVariable\x124.tenki.cloud.workspace.v1beta1.UpdateVariableRequest\x1a5.tenki.cloud.workspace.v1beta1.UpdateVariableResponse\x12t\n" +
 	"\vGetVariable\x121.tenki.cloud.workspace.v1beta1.GetVariableRequest\x1a2.tenki.cloud.workspace.v1beta1.GetVariableResponse\x12z\n" +
 	"\rListVariables\x123.tenki.cloud.workspace.v1beta1.ListVariablesRequest\x1a4.tenki.cloud.workspace.v1beta1.ListVariablesResponse\x12}\n" +
-	"\x0eDeleteVariable\x124.tenki.cloud.workspace.v1beta1.DeleteVariableRequest\x1a5.tenki.cloud.workspace.v1beta1.DeleteVariableResponseB\x9d\x02\n" +
+	"\x0eDeleteVariable\x124.tenki.cloud.workspace.v1beta1.DeleteVariableRequest\x1a5.tenki.cloud.workspace.v1beta1.DeleteVariableResponse\x12\x8c\x01\n" +
+	"\x13StartVariableImport\x129.tenki.cloud.workspace.v1beta1.StartVariableImportRequest\x1a:.tenki.cloud.workspace.v1beta1.StartVariableImportResponse\x12\x86\x01\n" +
+	"\x11GetVariableImport\x127.tenki.cloud.workspace.v1beta1.GetVariableImportRequest\x1a8.tenki.cloud.workspace.v1beta1.GetVariableImportResponseB\x9d\x02\n" +
 	"!com.tenki.cloud.workspace.v1beta1B\x0eVariablesProtoP\x01ZQgo.luxor.ai/sandbox/internal/proto/tenki/cloud/workspace/v1beta1;workspacev1beta1\xa2\x02\x03TCW\xaa\x02\x1dTenki.Cloud.Workspace.V1beta1\xca\x02\x1dTenki\\Cloud\\Workspace\\V1beta1\xe2\x02)Tenki\\Cloud\\Workspace\\V1beta1\\GPBMetadata\xea\x02 Tenki::Cloud::Workspace::V1beta1b\x06proto3"
 
 var (
@@ -953,50 +1548,69 @@ func file_tenki_cloud_workspace_v1beta1_variables_proto_rawDescGZIP() []byte {
 	return file_tenki_cloud_workspace_v1beta1_variables_proto_rawDescData
 }
 
-var file_tenki_cloud_workspace_v1beta1_variables_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_tenki_cloud_workspace_v1beta1_variables_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_tenki_cloud_workspace_v1beta1_variables_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_tenki_cloud_workspace_v1beta1_variables_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_tenki_cloud_workspace_v1beta1_variables_proto_goTypes = []any{
-	(VariableAvailability)(0),      // 0: tenki.cloud.workspace.v1beta1.VariableAvailability
-	(VariableSortField)(0),         // 1: tenki.cloud.workspace.v1beta1.VariableSortField
-	(*Variable)(nil),               // 2: tenki.cloud.workspace.v1beta1.Variable
-	(*CreateVariableRequest)(nil),  // 3: tenki.cloud.workspace.v1beta1.CreateVariableRequest
-	(*CreateVariableResponse)(nil), // 4: tenki.cloud.workspace.v1beta1.CreateVariableResponse
-	(*UpdateVariableRequest)(nil),  // 5: tenki.cloud.workspace.v1beta1.UpdateVariableRequest
-	(*UpdateVariableResponse)(nil), // 6: tenki.cloud.workspace.v1beta1.UpdateVariableResponse
-	(*GetVariableRequest)(nil),     // 7: tenki.cloud.workspace.v1beta1.GetVariableRequest
-	(*GetVariableResponse)(nil),    // 8: tenki.cloud.workspace.v1beta1.GetVariableResponse
-	(*ListVariablesRequest)(nil),   // 9: tenki.cloud.workspace.v1beta1.ListVariablesRequest
-	(*ListVariablesResponse)(nil),  // 10: tenki.cloud.workspace.v1beta1.ListVariablesResponse
-	(*DeleteVariableRequest)(nil),  // 11: tenki.cloud.workspace.v1beta1.DeleteVariableRequest
-	(*DeleteVariableResponse)(nil), // 12: tenki.cloud.workspace.v1beta1.DeleteVariableResponse
-	(*timestamppb.Timestamp)(nil),  // 13: google.protobuf.Timestamp
+	(VariableAvailability)(0),           // 0: tenki.cloud.workspace.v1beta1.VariableAvailability
+	(VariableSortField)(0),              // 1: tenki.cloud.workspace.v1beta1.VariableSortField
+	(VariableImportState)(0),            // 2: tenki.cloud.workspace.v1beta1.VariableImportState
+	(SkippedVariableCode)(0),            // 3: tenki.cloud.workspace.v1beta1.SkippedVariableCode
+	(*Variable)(nil),                    // 4: tenki.cloud.workspace.v1beta1.Variable
+	(*CreateVariableRequest)(nil),       // 5: tenki.cloud.workspace.v1beta1.CreateVariableRequest
+	(*CreateVariableResponse)(nil),      // 6: tenki.cloud.workspace.v1beta1.CreateVariableResponse
+	(*UpdateVariableRequest)(nil),       // 7: tenki.cloud.workspace.v1beta1.UpdateVariableRequest
+	(*UpdateVariableResponse)(nil),      // 8: tenki.cloud.workspace.v1beta1.UpdateVariableResponse
+	(*GetVariableRequest)(nil),          // 9: tenki.cloud.workspace.v1beta1.GetVariableRequest
+	(*GetVariableResponse)(nil),         // 10: tenki.cloud.workspace.v1beta1.GetVariableResponse
+	(*ListVariablesRequest)(nil),        // 11: tenki.cloud.workspace.v1beta1.ListVariablesRequest
+	(*ListVariablesResponse)(nil),       // 12: tenki.cloud.workspace.v1beta1.ListVariablesResponse
+	(*DeleteVariableRequest)(nil),       // 13: tenki.cloud.workspace.v1beta1.DeleteVariableRequest
+	(*DeleteVariableResponse)(nil),      // 14: tenki.cloud.workspace.v1beta1.DeleteVariableResponse
+	(*VariableImport)(nil),              // 15: tenki.cloud.workspace.v1beta1.VariableImport
+	(*SkippedVariable)(nil),             // 16: tenki.cloud.workspace.v1beta1.SkippedVariable
+	(*StartVariableImportRequest)(nil),  // 17: tenki.cloud.workspace.v1beta1.StartVariableImportRequest
+	(*StartVariableImportResponse)(nil), // 18: tenki.cloud.workspace.v1beta1.StartVariableImportResponse
+	(*GetVariableImportRequest)(nil),    // 19: tenki.cloud.workspace.v1beta1.GetVariableImportRequest
+	(*GetVariableImportResponse)(nil),   // 20: tenki.cloud.workspace.v1beta1.GetVariableImportResponse
+	(*timestamppb.Timestamp)(nil),       // 21: google.protobuf.Timestamp
 }
 var file_tenki_cloud_workspace_v1beta1_variables_proto_depIdxs = []int32{
-	13, // 0: tenki.cloud.workspace.v1beta1.Variable.created_at:type_name -> google.protobuf.Timestamp
-	13, // 1: tenki.cloud.workspace.v1beta1.Variable.updated_at:type_name -> google.protobuf.Timestamp
-	2,  // 2: tenki.cloud.workspace.v1beta1.CreateVariableResponse.variable:type_name -> tenki.cloud.workspace.v1beta1.Variable
+	21, // 0: tenki.cloud.workspace.v1beta1.Variable.created_at:type_name -> google.protobuf.Timestamp
+	21, // 1: tenki.cloud.workspace.v1beta1.Variable.updated_at:type_name -> google.protobuf.Timestamp
+	4,  // 2: tenki.cloud.workspace.v1beta1.CreateVariableResponse.variable:type_name -> tenki.cloud.workspace.v1beta1.Variable
 	0,  // 3: tenki.cloud.workspace.v1beta1.UpdateVariableRequest.availability:type_name -> tenki.cloud.workspace.v1beta1.VariableAvailability
-	2,  // 4: tenki.cloud.workspace.v1beta1.UpdateVariableResponse.variable:type_name -> tenki.cloud.workspace.v1beta1.Variable
-	2,  // 5: tenki.cloud.workspace.v1beta1.GetVariableResponse.variable:type_name -> tenki.cloud.workspace.v1beta1.Variable
+	4,  // 4: tenki.cloud.workspace.v1beta1.UpdateVariableResponse.variable:type_name -> tenki.cloud.workspace.v1beta1.Variable
+	4,  // 5: tenki.cloud.workspace.v1beta1.GetVariableResponse.variable:type_name -> tenki.cloud.workspace.v1beta1.Variable
 	1,  // 6: tenki.cloud.workspace.v1beta1.ListVariablesRequest.sort_by:type_name -> tenki.cloud.workspace.v1beta1.VariableSortField
 	0,  // 7: tenki.cloud.workspace.v1beta1.ListVariablesRequest.availability:type_name -> tenki.cloud.workspace.v1beta1.VariableAvailability
-	2,  // 8: tenki.cloud.workspace.v1beta1.ListVariablesResponse.variables:type_name -> tenki.cloud.workspace.v1beta1.Variable
-	2,  // 9: tenki.cloud.workspace.v1beta1.DeleteVariableResponse.variable:type_name -> tenki.cloud.workspace.v1beta1.Variable
-	3,  // 10: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.CreateVariable:input_type -> tenki.cloud.workspace.v1beta1.CreateVariableRequest
-	5,  // 11: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.UpdateVariable:input_type -> tenki.cloud.workspace.v1beta1.UpdateVariableRequest
-	7,  // 12: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.GetVariable:input_type -> tenki.cloud.workspace.v1beta1.GetVariableRequest
-	9,  // 13: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.ListVariables:input_type -> tenki.cloud.workspace.v1beta1.ListVariablesRequest
-	11, // 14: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.DeleteVariable:input_type -> tenki.cloud.workspace.v1beta1.DeleteVariableRequest
-	4,  // 15: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.CreateVariable:output_type -> tenki.cloud.workspace.v1beta1.CreateVariableResponse
-	6,  // 16: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.UpdateVariable:output_type -> tenki.cloud.workspace.v1beta1.UpdateVariableResponse
-	8,  // 17: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.GetVariable:output_type -> tenki.cloud.workspace.v1beta1.GetVariableResponse
-	10, // 18: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.ListVariables:output_type -> tenki.cloud.workspace.v1beta1.ListVariablesResponse
-	12, // 19: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.DeleteVariable:output_type -> tenki.cloud.workspace.v1beta1.DeleteVariableResponse
-	15, // [15:20] is the sub-list for method output_type
-	10, // [10:15] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	4,  // 8: tenki.cloud.workspace.v1beta1.ListVariablesResponse.variables:type_name -> tenki.cloud.workspace.v1beta1.Variable
+	4,  // 9: tenki.cloud.workspace.v1beta1.DeleteVariableResponse.variable:type_name -> tenki.cloud.workspace.v1beta1.Variable
+	2,  // 10: tenki.cloud.workspace.v1beta1.VariableImport.state:type_name -> tenki.cloud.workspace.v1beta1.VariableImportState
+	21, // 11: tenki.cloud.workspace.v1beta1.VariableImport.created_at:type_name -> google.protobuf.Timestamp
+	21, // 12: tenki.cloud.workspace.v1beta1.VariableImport.expires_at:type_name -> google.protobuf.Timestamp
+	16, // 13: tenki.cloud.workspace.v1beta1.VariableImport.skipped:type_name -> tenki.cloud.workspace.v1beta1.SkippedVariable
+	3,  // 14: tenki.cloud.workspace.v1beta1.SkippedVariable.code:type_name -> tenki.cloud.workspace.v1beta1.SkippedVariableCode
+	15, // 15: tenki.cloud.workspace.v1beta1.StartVariableImportResponse.variable_import:type_name -> tenki.cloud.workspace.v1beta1.VariableImport
+	15, // 16: tenki.cloud.workspace.v1beta1.GetVariableImportResponse.variable_import:type_name -> tenki.cloud.workspace.v1beta1.VariableImport
+	5,  // 17: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.CreateVariable:input_type -> tenki.cloud.workspace.v1beta1.CreateVariableRequest
+	7,  // 18: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.UpdateVariable:input_type -> tenki.cloud.workspace.v1beta1.UpdateVariableRequest
+	9,  // 19: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.GetVariable:input_type -> tenki.cloud.workspace.v1beta1.GetVariableRequest
+	11, // 20: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.ListVariables:input_type -> tenki.cloud.workspace.v1beta1.ListVariablesRequest
+	13, // 21: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.DeleteVariable:input_type -> tenki.cloud.workspace.v1beta1.DeleteVariableRequest
+	17, // 22: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.StartVariableImport:input_type -> tenki.cloud.workspace.v1beta1.StartVariableImportRequest
+	19, // 23: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.GetVariableImport:input_type -> tenki.cloud.workspace.v1beta1.GetVariableImportRequest
+	6,  // 24: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.CreateVariable:output_type -> tenki.cloud.workspace.v1beta1.CreateVariableResponse
+	8,  // 25: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.UpdateVariable:output_type -> tenki.cloud.workspace.v1beta1.UpdateVariableResponse
+	10, // 26: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.GetVariable:output_type -> tenki.cloud.workspace.v1beta1.GetVariableResponse
+	12, // 27: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.ListVariables:output_type -> tenki.cloud.workspace.v1beta1.ListVariablesResponse
+	14, // 28: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.DeleteVariable:output_type -> tenki.cloud.workspace.v1beta1.DeleteVariableResponse
+	18, // 29: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.StartVariableImport:output_type -> tenki.cloud.workspace.v1beta1.StartVariableImportResponse
+	20, // 30: tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.GetVariableImport:output_type -> tenki.cloud.workspace.v1beta1.GetVariableImportResponse
+	24, // [24:31] is the sub-list for method output_type
+	17, // [17:24] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_tenki_cloud_workspace_v1beta1_variables_proto_init() }
@@ -1010,8 +1624,8 @@ func file_tenki_cloud_workspace_v1beta1_variables_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_tenki_cloud_workspace_v1beta1_variables_proto_rawDesc), len(file_tenki_cloud_workspace_v1beta1_variables_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   11,
+			NumEnums:      4,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
