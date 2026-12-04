@@ -693,7 +693,7 @@ sandbox.MiB  // 1,048,576
   must hold.
 - Create/list ownership is derived from auth context.
 - Volume size: 1 MiB - 100 GiB.
-- Session CPU: 1-128 cores. Memory: 128-524288 MiB, aligned to 2 MiB. Workspace limits may be lower.
+- Session CPU: 1-128 cores. Memory: 256-524288 MiB, aligned to 2 MiB. Workspace limits may be lower.
 
 ## Workspace secrets
 

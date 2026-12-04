@@ -5,7 +5,7 @@ import "fmt"
 const (
 	minCPUCores          = int32(1)
 	maxCPUCores          = int32(128)
-	minCreateMemoryMB    = int32(128)
+	minCreateMemoryMB    = int32(256)
 	minProvisionMemoryMB = int32(512)
 	maxMemoryMB          = int32(524288)
 	minDiskSizeGB        = int32(5)

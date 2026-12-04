@@ -5021,25 +5021,26 @@ func (x *PublicEgress) GetUdpPorts() []uint32 {
 }
 
 type CreateSessionRequest struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	SecretPolicies    []string               `protobuf:"bytes,40,rep,name=secret_policies,json=secretPolicies,proto3" json:"secret_policies,omitempty"`
-	SecretFiles       []*RuntimeSecretFile   `protobuf:"bytes,37,rep,name=secret_files,json=secretFiles,proto3" json:"secret_files,omitempty"`
-	OwnerId           string                 `protobuf:"bytes,1,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`
-	OwnerType         string                 `protobuf:"bytes,2,opt,name=owner_type,json=ownerType,proto3" json:"owner_type,omitempty"`
-	AllowInbound      *bool                  `protobuf:"varint,3,opt,name=allow_inbound,json=allowInbound,proto3,oneof" json:"allow_inbound,omitempty"`
-	AllowOutbound     *bool                  `protobuf:"varint,4,opt,name=allow_outbound,json=allowOutbound,proto3,oneof" json:"allow_outbound,omitempty"`
-	MaxDuration       *durationpb.Duration   `protobuf:"bytes,5,opt,name=max_duration,json=maxDuration,proto3" json:"max_duration,omitempty"`
-	CpuCores          *int32                 `protobuf:"varint,6,opt,name=cpu_cores,json=cpuCores,proto3,oneof" json:"cpu_cores,omitempty"`
-	MemoryMb          *int32                 `protobuf:"varint,7,opt,name=memory_mb,json=memoryMb,proto3,oneof" json:"memory_mb,omitempty"`
-	Metadata          map[string]string      `protobuf:"bytes,8,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Env               map[string]string      `protobuf:"bytes,9,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	EnableOpencode    bool                   `protobuf:"varint,10,opt,name=enable_opencode,json=enableOpencode,proto3" json:"enable_opencode,omitempty"`
-	CloneRepoUrl      string                 `protobuf:"bytes,11,opt,name=clone_repo_url,json=cloneRepoUrl,proto3" json:"clone_repo_url,omitempty"`
-	SshAuthorizedKeys []string               `protobuf:"bytes,12,rep,name=ssh_authorized_keys,json=sshAuthorizedKeys,proto3" json:"ssh_authorized_keys,omitempty"`
-	Name              string                 `protobuf:"bytes,13,opt,name=name,proto3" json:"name,omitempty"`
-	Volumes           []*VolumeMount         `protobuf:"bytes,14,rep,name=volumes,proto3" json:"volumes,omitempty"`
-	SnapshotId        *string                `protobuf:"bytes,15,opt,name=snapshot_id,json=snapshotId,proto3,oneof" json:"snapshot_id,omitempty"`
-	RegistryRef       *string                `protobuf:"bytes,18,opt,name=registry_ref,json=registryRef,proto3,oneof" json:"registry_ref,omitempty"`
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	SecretPolicies []string               `protobuf:"bytes,40,rep,name=secret_policies,json=secretPolicies,proto3" json:"secret_policies,omitempty"`
+	SecretFiles    []*RuntimeSecretFile   `protobuf:"bytes,37,rep,name=secret_files,json=secretFiles,proto3" json:"secret_files,omitempty"`
+	OwnerId        string                 `protobuf:"bytes,1,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`
+	OwnerType      string                 `protobuf:"bytes,2,opt,name=owner_type,json=ownerType,proto3" json:"owner_type,omitempty"`
+	AllowInbound   *bool                  `protobuf:"varint,3,opt,name=allow_inbound,json=allowInbound,proto3,oneof" json:"allow_inbound,omitempty"`
+	AllowOutbound  *bool                  `protobuf:"varint,4,opt,name=allow_outbound,json=allowOutbound,proto3,oneof" json:"allow_outbound,omitempty"`
+	MaxDuration    *durationpb.Duration   `protobuf:"bytes,5,opt,name=max_duration,json=maxDuration,proto3" json:"max_duration,omitempty"`
+	CpuCores       *int32                 `protobuf:"varint,6,opt,name=cpu_cores,json=cpuCores,proto3,oneof" json:"cpu_cores,omitempty"`
+	// Below 256 MiB the base image's idle userspace thrashes and the guest agent stops answering.
+	MemoryMb          *int32            `protobuf:"varint,7,opt,name=memory_mb,json=memoryMb,proto3,oneof" json:"memory_mb,omitempty"`
+	Metadata          map[string]string `protobuf:"bytes,8,rep,name=metadata,proto3" json:"metadata,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Env               map[string]string `protobuf:"bytes,9,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	EnableOpencode    bool              `protobuf:"varint,10,opt,name=enable_opencode,json=enableOpencode,proto3" json:"enable_opencode,omitempty"`
+	CloneRepoUrl      string            `protobuf:"bytes,11,opt,name=clone_repo_url,json=cloneRepoUrl,proto3" json:"clone_repo_url,omitempty"`
+	SshAuthorizedKeys []string          `protobuf:"bytes,12,rep,name=ssh_authorized_keys,json=sshAuthorizedKeys,proto3" json:"ssh_authorized_keys,omitempty"`
+	Name              string            `protobuf:"bytes,13,opt,name=name,proto3" json:"name,omitempty"`
+	Volumes           []*VolumeMount    `protobuf:"bytes,14,rep,name=volumes,proto3" json:"volumes,omitempty"`
+	SnapshotId        *string           `protobuf:"bytes,15,opt,name=snapshot_id,json=snapshotId,proto3,oneof" json:"snapshot_id,omitempty"`
+	RegistryRef       *string           `protobuf:"bytes,18,opt,name=registry_ref,json=registryRef,proto3,oneof" json:"registry_ref,omitempty"`
 	// Optional workspace scope. When set, the session is associated with this
 	// workspace and appears in ListWorkspaceSandboxes. Required for volume
 	// attachments when the caller is a USER (not a WORKSPACE service account).
@@ -19490,7 +19491,7 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\tcpu_cores\x18\x06 \x01(\x05B\n" +
 	"\xbaH\a\x1a\x05\x18\x80\x01(\x01H\x02R\bcpuCores\x88\x01\x01\x12|\n" +
 	"\tmemory_mb\x18\a \x01(\x05BZ\xbaHW\xba\x01K\n" +
-	"\x16memory_mb.aligned_2mib\x12\"memory_mb must be aligned to 2 MiB\x1a\rthis % 2 == 0\x1a\a\x18\x80\x80 (\x80\x01H\x03R\bmemoryMb\x88\x01\x01\x12P\n" +
+	"\x16memory_mb.aligned_2mib\x12\"memory_mb must be aligned to 2 MiB\x1a\rthis % 2 == 0\x1a\a\x18\x80\x80 (\x80\x02H\x03R\bmemoryMb\x88\x01\x01\x12P\n" +
 	"\bmetadata\x18\b \x03(\v24.tenki.sandbox.v1.CreateSessionRequest.MetadataEntryR\bmetadata\x12A\n" +
 	"\x03env\x18\t \x03(\v2/.tenki.sandbox.v1.CreateSessionRequest.EnvEntryR\x03env\x12'\n" +
 	"\x0fenable_opencode\x18\n" +

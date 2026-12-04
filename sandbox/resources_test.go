@@ -22,6 +22,7 @@ func TestCreateRejectsInvalidResources(t *testing.T) {
 	}{
 		{name: "cpu", opt: WithCPUCores(129), want: "cpu_cores must be between 1 and 128"},
 		{name: "memory", opt: WithMemoryMB(8089), want: "memory_mb must be aligned to 2 MiB"},
+		{name: "memory below floor", opt: WithMemoryMB(128), want: "memory_mb must be between 256 and 524288"},
 		{name: "disk", opt: WithDiskSizeGB(3), want: "disk_size_gb must be between 5 and 100"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
