@@ -735,6 +735,22 @@ func (c *Client) ListCIRunnerSizes(ctx context.Context) (*CIRunnerSizes, error) 
 	return sizes, nil
 }
 
+// GetUsage returns current usage against limits for the API key's workspace.
+//
+// Concurrent compute is reported as "max_concurrent_vcpus" (a count) and "max_concurrent_memory" (bytes) when the
+// workspace has those limits. "max_concurrent_jobs" is still returned for older clients; prefer the compute entries.
+func (c *Client) GetUsage(ctx context.Context) ([]WorkspaceUsageLimit, error) {
+	resp, err := c.sandbox.GetWorkspaceSandboxUsage(ctx, connect.NewRequest(&sandboxv1.GetWorkspaceSandboxUsageRequest{}))
+	if err != nil {
+		return nil, mapError(err)
+	}
+	limits := make([]WorkspaceUsageLimit, 0, len(resp.Msg.GetLimits()))
+	for _, limit := range resp.Msg.GetLimits() {
+		limits = append(limits, workspaceUsageLimitFromProto(limit))
+	}
+	return limits, nil
+}
+
 func verifyPublicEgress(ctx context.Context, session *Session, requested *PublicEgress) error {
 	if publicEgressAcknowledged(requested, session.Egress().PublicEgress) {
 		return nil

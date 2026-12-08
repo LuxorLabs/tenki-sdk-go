@@ -182,6 +182,7 @@ Workspace API keys determine Sandbox scope automatically; ordinary calls do not 
 - `(*Client).List(ctx, opts...) ([]*Session, error)`
 - `(*Client).Get(ctx, sessionID string) (*Session, error)`
 - `(*Client).WhoAmI(ctx) (*Identity, error)`
+- `(*Client).GetUsage(ctx) ([]WorkspaceUsageLimit, error)` — current usage against the Workspace's limits; see [Usage and limits](#usage-and-limits)
 - `(*Client).Close() error`
 
 ### Session
@@ -429,6 +430,24 @@ For resilient tunnels, replace reads of `SandboxAddress` and `SandboxPort` with
 `address, port := tunnel.Endpoint()`. The method returns both values from the same
 connection. During reconnects and after closure it retains the last opened endpoint;
 use `State()` to check availability. Ordinary `HostPortTunnel` fields are unchanged.
+
+### Usage and limits
+
+```go
+usage, err := client.GetUsage(ctx)
+if err != nil {
+	return err
+}
+for _, limit := range usage {
+	if limit.Key == "max_concurrent_vcpus" && limit.Max != nil {
+		fmt.Printf("%d of %d vCPUs in use\n", limit.Current, *limit.Max)
+	}
+}
+```
+
+Concurrent compute is reported as `max_concurrent_vcpus` (a count) and `max_concurrent_memory` (bytes) when the
+Workspace has those limits. `max_concurrent_jobs` is still returned for older clients; prefer the compute entries.
+`Max` is nil when a limit is unlimited or not set.
 
 ### Registry
 
