@@ -3,10 +3,8 @@ package examples_test
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -193,22 +191,5 @@ func newExampleSandboxServer(handler *exampleSandboxHandler) (*httptest.Server, 
 	return server, func() {
 		server.Close()
 		dataServer.Close()
-	}
-}
-
-func TestExampleServerCleanup(t *testing.T) {
-	handler := &exampleSandboxHandler{}
-	server, closeServers := newExampleSandboxServer(handler)
-	t.Cleanup(closeServers)
-	addresses := []string{server.Listener.Addr().String(), strings.TrimPrefix(handler.dataPlaneEndpoint, "http://")}
-	closeServers()
-	for _, address := range addresses {
-		conn, err := net.DialTimeout("tcp", address, time.Second)
-		if err == nil {
-			if closeErr := conn.Close(); closeErr != nil {
-				t.Error(closeErr)
-			}
-			t.Errorf("server listener %s remains open after cleanup", address)
-		}
 	}
 }

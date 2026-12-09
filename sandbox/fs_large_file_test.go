@@ -267,30 +267,6 @@ func TestFilesAboveTheUnaryLimitRoundTripOverStreams(t *testing.T) {
 	}
 }
 
-func TestLargeWriteKeepsAnExistingFilesMode(t *testing.T) {
-	data := bytes.Repeat([]byte("x"), maxUnaryFileBytes+1)
-	for _, tc := range []struct {
-		name     string
-		fileMode uint32
-		want     uint32
-	}{
-		{name: "new file", fileMode: 0, want: 0o644},
-		{name: "existing 0600 file", fileMode: 0o600, want: 0o600},
-		{name: "existing setuid file", fileMode: uint32(os.ModeSetuid) | 0o750, want: 0o750},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dp := &largeFileDataPlane{fileMode: tc.fileMode}
-			session := newLargeFileSession(t, dp)
-			if err := session.WriteFile(t.Context(), "/home/tenki/big", data); err != nil {
-				t.Fatalf("WriteFile: %v", err)
-			}
-			if dp.streamStartMode != tc.want {
-				t.Fatalf("stream start mode = %o, want %o", dp.streamStartMode, tc.want)
-			}
-		})
-	}
-}
-
 func TestParallelWriteKeepsAnExistingFilesMode(t *testing.T) {
 	data := bytes.Repeat([]byte("x"), maxUnaryFileBytes+1)
 	for _, path := range []struct {

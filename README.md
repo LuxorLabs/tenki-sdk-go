@@ -222,6 +222,11 @@ A `LOCAL_READY` pause snapshot resumes on the host that captured it.
 `DURABLE_CEPH` snapshots can resume on a capability-matched host in the same datacenter while R2 replication continues.
 `DURABLE` snapshots are portable to eligible hosts.
 
+`Snapshot.DurabilityState` reports which of these a snapshot has reached, and `Snapshot.PropagationError` holds the last upload error.
+`(*Client).WaitForSnapshotDurable(ctx, snapshotID)` returns once it is `DURABLE`.
+It returns `ErrSnapshotNotDurable` if the upload ends without getting there, such as a `DURABLE_CEPH` snapshot with a `PropagationError`.
+It returns `ErrSnapshotFailed` if the snapshot itself failed, and `ErrSnapshotNotFound` if it was deleted.
+
 ### Resume
 
 `Resume` returns once the session is `RUNNING`, so the next call can use it right away.
@@ -358,6 +363,7 @@ npm reports `ENOSPC` as a warning and still exits successfully with a broken ins
 - `(*Client).ListSnapshots(ctx, opts...) ([]*Snapshot, error)`
 - `(*Client).DeleteSnapshot(ctx, snapshotID) (*Snapshot, error)`
 - `(*Client).WaitSnapshotReady(ctx, snapshotID, timeout) (*Snapshot, error)`
+- `(*Session).Snapshot(ctx, SnapshotOptions) (*Snapshot, error)` - snapshot this session and wait until it is `READY`; set `NoWait` to return as soon as the create is accepted, while the snapshot is still `CREATING`, or `WaitTimeout` to bound the wait (`DefaultSnapshotCreateTimeout` when it is not positive)
 - `(*Session).Fork(ctx, ForkOptions) ([]*Session, error)`
 
 ### Forking a session

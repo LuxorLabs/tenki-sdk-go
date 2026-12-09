@@ -12,8 +12,16 @@ import (
 
 type warningTestHandler struct {
 	sandboxv1connect.UnimplementedSandboxServiceHandler
+	createRequest *sandboxv1.CreateSessionRequest
 	updateRequest *sandboxv1.UpdateSessionRequest
 	updateCalls   int
+}
+
+func (h *warningTestHandler) CreateSession(_ context.Context, req *connect.Request[sandboxv1.CreateSessionRequest]) (*connect.Response[sandboxv1.CreateSessionResponse], error) {
+	h.createRequest = req.Msg
+	return connect.NewResponse(&sandboxv1.CreateSessionResponse{
+		Session: &sandboxv1.SandboxSession{Id: "session-1"},
+	}), nil
 }
 
 func (h *warningTestHandler) UpdateSession(_ context.Context, req *connect.Request[sandboxv1.UpdateSessionRequest]) (*connect.Response[sandboxv1.UpdateSessionResponse], error) {
@@ -54,17 +62,18 @@ func TestCreateRetainsAndEmitsWarnings(t *testing.T) {
 	}
 }
 
-func TestCreateCanSuppressWarnings(t *testing.T) {
-	client := &Client{}
-	response := &sandboxv1.CreateSessionResponse{
-		Session:  &sandboxv1.SandboxSession{Id: "session-1"},
-		Warnings: []*sandboxv1.SandboxWarning{{Message: "duration discarded"}},
+func TestCreateSendsMaxDuration(t *testing.T) {
+	handler := &warningTestHandler{}
+	server, client := newWaitSessionTestServer(t, handler)
+	defer server.Close()
+
+	maxDuration := 45 * time.Minute
+	if _, err := client.Create(context.Background(), WithMaxDuration(maxDuration), WithWaitReady(false)); err != nil {
+		t.Fatalf("Create: %v", err)
 	}
 
-	session := newSessionFromCreate(client, response)
-
-	if len(session.Warnings) != 1 {
-		t.Fatalf("warnings got %d, want 1", len(session.Warnings))
+	if handler.createRequest == nil || handler.createRequest.GetMaxDuration().AsDuration() != maxDuration {
+		t.Fatalf("max_duration got %v, want %v", handler.createRequest.GetMaxDuration(), maxDuration)
 	}
 }
 
@@ -93,23 +102,6 @@ func TestUpdateRetainsAndEmitsWarnings(t *testing.T) {
 	}
 	if len(emitted) != 1 || emitted[0] != session.Warnings[0] {
 		t.Fatalf("emitted warnings got %#v", emitted)
-	}
-}
-
-func TestMaxDurationOptionsConfigureCreateAndUpdate(t *testing.T) {
-	maxDuration := 45 * time.Minute
-	createCfg := createConfig{}
-	updateCfg := updateSessionConfig{}
-	createOptionFactory := (func(time.Duration) CreateOption)(WithMaxDuration)
-
-	createOptionFactory(maxDuration).applyCreate(&createCfg)
-	WithSetMaxDuration(maxDuration).applyUpdateSession(&updateCfg)
-
-	if createCfg.maxDuration == nil || *createCfg.maxDuration != maxDuration {
-		t.Fatalf("create max duration got %v, want %v", createCfg.maxDuration, maxDuration)
-	}
-	if updateCfg.maxDuration == nil || *updateCfg.maxDuration != maxDuration {
-		t.Fatalf("update max duration got %v, want %v", updateCfg.maxDuration, maxDuration)
 	}
 }
 

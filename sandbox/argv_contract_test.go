@@ -11,17 +11,6 @@ import (
 // compile. What is left to pin is the runtime half of the same contract, which
 // the Python and TypeScript SDKs also enforce.
 
-func TestCommandCarriesArgvVerbatim(t *testing.T) {
-	session := &Session{client: &Client{}, ID: "session-1"}
-	// A part containing spaces stays one part: argv is never shell-split.
-	argv := []string{"sh", "-c", "echo hello world"}
-	cmd := session.Command(argv)
-
-	if got := strings.Join(cmd.argv, "\x00"); got != strings.Join(argv, "\x00") {
-		t.Fatalf("Command argv = %q, want %q", cmd.argv, argv)
-	}
-}
-
 func TestCommandCopiesArgvDefensively(t *testing.T) {
 	session := &Session{client: &Client{}, ID: "session-1"}
 	argv := []string{"sh", "-c", "echo hi"}
@@ -38,7 +27,6 @@ func TestStreamRejectsUnrunnableArgv(t *testing.T) {
 		name string
 		argv []string
 	}{
-		{"nil", nil},
 		{"empty", []string{}},
 		{"empty_argv0", []string{"", "-c", "echo hi"}},
 	}

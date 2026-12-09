@@ -1644,6 +1644,28 @@ func (s *Session) resume(ctx context.Context, async bool) error {
 	}
 }
 
+// SnapshotOptions configures Session.Snapshot.
+type SnapshotOptions struct {
+	// Name labels the snapshot; empty leaves it unnamed.
+	Name string
+	// NoWait returns the snapshot once the create is accepted, still CREATING, instead of waiting until it is READY.
+	NoWait bool
+	// WaitTimeout bounds the wait for READY; zero or negative uses DefaultSnapshotCreateTimeout.
+	WaitTimeout time.Duration
+}
+
+// Snapshot creates a snapshot of this session and, unless NoWait is set, waits until it is READY.
+func (s *Session) Snapshot(ctx context.Context, opts SnapshotOptions) (*Snapshot, error) {
+	if opts.NoWait {
+		return s.client.CreateSnapshotAsync(ctx, s.ID, opts.Name, nil)
+	}
+	timeout := opts.WaitTimeout
+	if timeout <= 0 {
+		timeout = DefaultSnapshotCreateTimeout
+	}
+	return s.client.CreateSnapshotAndWait(ctx, s.ID, opts.Name, nil, timeout)
+}
+
 // ForkOptions configures Session.Fork.
 type ForkOptions struct {
 	// Count is subject to the workspace fork limit, which defaults to 10; zero means 1.

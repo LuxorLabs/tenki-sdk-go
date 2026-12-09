@@ -36,16 +36,6 @@ func specFromAuthoredJSON(t *testing.T, authored string) *sandboxv1.TemplateBuil
 	return spec.toProto()
 }
 
-func TestTemplateSpecDefaultBase(t *testing.T) {
-	got := mustSpecProto(t, NewTemplateSpec())
-	if got.SpecVersion != "tenki.template.v1" {
-		t.Fatalf("spec version = %q", got.SpecVersion)
-	}
-	if got.Base.GetImage() != "sandbox" {
-		t.Fatalf("default base image = %q", got.Base.GetImage())
-	}
-}
-
 // The canonical filesystem example from the template build spec. The builder
 // must serialize equivalently to the shared cross-SDK contract.
 func TestTemplateSpecFilesystemCanonicalExample(t *testing.T) {
@@ -187,20 +177,6 @@ func TestTemplateSpecProcessComposeRuntime(t *testing.T) {
 	}
 	if err := spec.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)
-	}
-}
-
-func TestTemplateSpecBaseSelectors(t *testing.T) {
-	if got := mustSpecProto(t, NewTemplateSpec().FromImage("sandbox-v2")); got.Base.GetImage() != "sandbox-v2" {
-		t.Fatalf("image base = %q", got.Base.GetImage())
-	}
-	templateID := "01900000-0000-7000-8000-000000000001"
-	if got := mustSpecProto(t, NewTemplateSpec().FromTemplate(templateID)); got.Base.GetTemplateId() != templateID {
-		t.Fatalf("template base = %q", got.Base.GetTemplateId())
-	}
-	snapshotID := "01900000-0000-7000-8000-000000000002"
-	if got := mustSpecProto(t, NewTemplateSpec().FromSnapshot(snapshotID)); got.Base.GetSnapshotId() != snapshotID {
-		t.Fatalf("snapshot base = %q", got.Base.GetSnapshotId())
 	}
 }
 

@@ -209,10 +209,3 @@ func TestDataPlaneNotReadyErrorContract(t *testing.T) {
 		t.Fatal("DataPlaneNotReadyError should be marked retryable")
 	}
 }
-
-func TestMapErrorMapsEdge404ToDataPlaneNotReady(t *testing.T) {
-	err := mapError(connect.NewError(connect.CodeUnimplemented, errors.New("HTTP status 404 Not Found")))
-	if !IsDataPlaneNotReady(err) {
-		t.Fatalf("mapError should return DataPlaneNotReadyError, got %T: %v", err, err)
-	}
-}

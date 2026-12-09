@@ -4185,13 +4185,14 @@ func (x *SandboxSession) GetGuestControlDenied() bool {
 }
 
 type Snapshot struct {
-	state             protoimpl.MessageState  `protogen:"open.v1"`
-	Id                string                  `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	SessionId         string                  `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	WorkspaceId       *string                 `protobuf:"bytes,3,opt,name=workspace_id,json=workspaceId,proto3,oneof" json:"workspace_id,omitempty"`
-	Name              *string                 `protobuf:"bytes,4,opt,name=name,proto3,oneof" json:"name,omitempty"`
-	State             SnapshotState           `protobuf:"varint,5,opt,name=state,proto3,enum=tenki.sandbox.v1.SnapshotState" json:"state,omitempty"`
-	SizeBytes         int64                   `protobuf:"varint,6,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	SessionId   string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	WorkspaceId *string                `protobuf:"bytes,3,opt,name=workspace_id,json=workspaceId,proto3,oneof" json:"workspace_id,omitempty"`
+	Name        *string                `protobuf:"bytes,4,opt,name=name,proto3,oneof" json:"name,omitempty"`
+	State       SnapshotState          `protobuf:"varint,5,opt,name=state,proto3,enum=tenki.sandbox.v1.SnapshotState" json:"state,omitempty"`
+	SizeBytes   int64                  `protobuf:"varint,6,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	// May be 0 until durability_state is DURABLE.
 	CompressedBytes   int64                   `protobuf:"varint,7,opt,name=compressed_bytes,json=compressedBytes,proto3" json:"compressed_bytes,omitempty"`
 	BaseImageId       string                  `protobuf:"bytes,8,opt,name=base_image_id,json=baseImageId,proto3" json:"base_image_id,omitempty"`
 	CreatedAt         *timestamppb.Timestamp  `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
@@ -5718,7 +5719,8 @@ type WorkspacePreviewDomain struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Region string                 `protobuf:"bytes,1,opt,name=region,proto3" json:"region,omitempty"`
 	// Base domain for the workspace's previews in this region, e.g.
-	// "<ws-slug>.us.sb.tenki.sh". The certificate covers "*.<hostname>".
+	// "<ws-slug>.us.sb.luxor.sh". The certificate covers "*.<hostname>". Empty
+	// when status is WILDCARD_STATUS_DISABLED.
 	Hostname      string                 `protobuf:"bytes,2,opt,name=hostname,proto3" json:"hostname,omitempty"`
 	Status        WildcardStatus         `protobuf:"varint,3,opt,name=status,proto3,enum=tenki.sandbox.v1.WildcardStatus" json:"status,omitempty"`
 	StatusReason  *string                `protobuf:"bytes,4,opt,name=status_reason,json=statusReason,proto3,oneof" json:"status_reason,omitempty"`
@@ -15772,6 +15774,8 @@ type CreateSnapshotRequest struct {
 	StoreRawImage *bool `protobuf:"varint,4,opt,name=store_raw_image,json=storeRawImage,proto3,oneof" json:"store_raw_image,omitempty"`
 	// async returns after the snapshot row is created and dispatches the host
 	// operation in the background. The snapshot can be polled with GetSnapshot.
+	// Without async the call returns once the snapshot is READY while its upload
+	// continues: wait for durability_state DURABLE before a registry publish.
 	Async         bool `protobuf:"varint,5,opt,name=async,proto3" json:"async,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

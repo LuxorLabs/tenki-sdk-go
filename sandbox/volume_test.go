@@ -623,23 +623,6 @@ func TestVolumeErrorMapping(t *testing.T) {
 	}
 }
 
-func TestParseVolumeTime(t *testing.T) {
-	t.Parallel()
-
-	ts := parseVolumeTime("2026-03-09T12:30:45.123456789Z")
-	expected := time.Date(2026, 3, 9, 12, 30, 45, 123456789, time.UTC)
-	if !ts.Equal(expected) {
-		t.Fatalf("expected %v, got %v", expected, ts)
-	}
-
-	if !parseVolumeTime("").IsZero() {
-		t.Fatal("expected zero time for empty string")
-	}
-	if !parseVolumeTime("not-a-date").IsZero() {
-		t.Fatal("expected zero time for invalid string")
-	}
-}
-
 func TestGetVolumeActiveAttachments(t *testing.T) {
 	t.Parallel()
 

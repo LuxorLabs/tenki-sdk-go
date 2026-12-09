@@ -44,12 +44,13 @@ const (
 
 // Snapshot is the SDK view of a sandbox snapshot.
 type Snapshot struct {
-	ID              string
-	SessionID       string
-	WorkspaceID     string
-	Name            string
-	State           SnapshotState
-	SizeBytes       int64
+	ID          string
+	SessionID   string
+	WorkspaceID string
+	Name        string
+	State       SnapshotState
+	SizeBytes   int64
+	// CompressedBytes may be 0 until DurabilityState is DURABLE.
 	CompressedBytes int64
 	MemoryBytes     int64
 	BaseImageID     string
@@ -83,7 +84,8 @@ type SnapshotDownloadURL struct {
 	ExpiresAt time.Time
 }
 
-// CreateSnapshot creates a snapshot for one session.
+// CreateSnapshot creates a snapshot for one session and returns once it is READY.
+// The upload to durable storage continues; call WaitForSnapshotDurable before publishing it to the registry.
 func (c *Client) CreateSnapshot(ctx context.Context, sessionID, name string, expiresAt *time.Time) (*Snapshot, error) {
 	return c.createSnapshot(ctx, sessionID, name, expiresAt, false)
 }

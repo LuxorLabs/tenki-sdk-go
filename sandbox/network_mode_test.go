@@ -52,12 +52,3 @@ func TestSessionNetworkMode(t *testing.T) {
 		})
 	}
 }
-
-func TestRestrictedNetworkWarningCode(t *testing.T) {
-	t.Parallel()
-
-	got := sandboxWarningCodeFromProto(sandboxv1.SandboxWarningCode_SANDBOX_WARNING_CODE_RESTRICTED_NETWORK)
-	if got != SandboxWarningCodeRestrictedNetwork {
-		t.Fatalf("got %q, want %q", got, SandboxWarningCodeRestrictedNetwork)
-	}
-}

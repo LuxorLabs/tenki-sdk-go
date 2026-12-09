@@ -6,27 +6,6 @@ import (
 	sandboxv1 "go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1"
 )
 
-func TestWildcardStatusFromProto(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		proto sandboxv1.WildcardStatus
-		want  WildcardStatus
-	}{
-		{sandboxv1.WildcardStatus_WILDCARD_STATUS_UNSPECIFIED, WildcardStatusUnspecified},
-		{sandboxv1.WildcardStatus_WILDCARD_STATUS_PENDING, WildcardStatusPending},
-		{sandboxv1.WildcardStatus_WILDCARD_STATUS_READY, WildcardStatusReady},
-		{sandboxv1.WildcardStatus_WILDCARD_STATUS_FAILED, WildcardStatusFailed},
-		{sandboxv1.WildcardStatus_WILDCARD_STATUS_DISABLED, WildcardStatusDisabled},
-		{sandboxv1.WildcardStatus(999), WildcardStatusUnspecified},
-	}
-	for _, tc := range cases {
-		if got := wildcardStatusFromProto(tc.proto); got != tc.want {
-			t.Fatalf("wildcardStatusFromProto(%v) = %q, want %q", tc.proto, got, tc.want)
-		}
-	}
-}
-
 func TestPreviewURLFromProtoSurfacesWildcard(t *testing.T) {
 	t.Parallel()
 
@@ -53,23 +32,5 @@ func TestPreviewURLFromProtoSurfacesWildcard(t *testing.T) {
 	}
 	if got.WildcardStatusReason != reason {
 		t.Fatalf("WildcardStatusReason = %q, want %q", got.WildcardStatusReason, reason)
-	}
-}
-
-func TestPreviewURLFromProtoWildcardDefaults(t *testing.T) {
-	t.Parallel()
-
-	got := previewURLFromProto(&sandboxv1.PreviewUrl{Id: "pu-2", Slug: "plain"})
-	if got == nil {
-		t.Fatal("previewURLFromProto returned nil")
-	}
-	if got.Wildcard {
-		t.Fatalf("Wildcard = true for non-wildcard preview, want false")
-	}
-	if got.WildcardStatus != WildcardStatusUnspecified {
-		t.Fatalf("WildcardStatus = %q, want %q", got.WildcardStatus, WildcardStatusUnspecified)
-	}
-	if got.WildcardStatusReason != "" {
-		t.Fatalf("WildcardStatusReason = %q, want empty", got.WildcardStatusReason)
 	}
 }

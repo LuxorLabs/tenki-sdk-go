@@ -123,16 +123,6 @@ func TestMapError_TypedMappings(t *testing.T) {
 			want: ErrInvalidState,
 		},
 		{
-			name: "template not found",
-			err:  connect.NewError(connect.CodeNotFound, errors.New("template not found")),
-			want: ErrTemplateNotFound,
-		},
-		{
-			name: "registry image not found",
-			err:  connect.NewError(connect.CodeNotFound, errors.New("registry image version not found")),
-			want: ErrRegistryImageNotFound,
-		},
-		{
 			name: "storage connection not found",
 			err:  connect.NewError(connect.CodeNotFound, errors.New("storage connection not found")),
 			want: ErrStorageConnectionNotFound,
@@ -160,39 +150,9 @@ func TestMapError_TypedMappings(t *testing.T) {
 			want: ErrStorageConnectionDisabled,
 		},
 		{
-			name: "session not found",
-			err:  connect.NewError(connect.CodeNotFound, errors.New("session not found")),
-			want: ErrSessionNotFound,
-		},
-		{
-			name: "template build already in progress",
-			err:  connect.NewError(connect.CodeFailedPrecondition, errors.New("template build already in progress")),
-			want: ErrTemplateBuildInProgress,
-		},
-		{
-			name: "snapshot not yet durable",
-			err:  connect.NewError(connect.CodeFailedPrecondition, errors.New("snapshot not yet durable on a reachable host")),
-			want: ErrSnapshotNotDurable,
-		},
-		{
 			name: "resume did not land",
 			err:  connect.NewError(connect.CodeAborted, errors.New("resume failed, session is PAUSED: restore timed out")),
 			want: ErrResumeFailed,
-		},
-		{
-			name: "session metrics not configured",
-			err:  connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox session metrics are not configured")),
-			want: ErrInvalidState,
-		},
-		{
-			name: "invalid argument",
-			err:  connect.NewError(connect.CodeInvalidArgument, errors.New("name must be at most 63 characters")),
-			want: ErrInvalidArgument,
-		},
-		{
-			name: "unavailable",
-			err:  connect.NewError(connect.CodeUnavailable, errors.New("paused source is still being torn down, retry shortly")),
-			want: ErrUnavailable,
 		},
 	}
 

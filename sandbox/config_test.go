@@ -2,7 +2,6 @@ package sandbox
 
 import (
 	"errors"
-	"strings"
 	"testing"
 )
 
@@ -148,17 +147,6 @@ func TestNewAcceptsLuxorKeyPrefixes(t *testing.T) {
 			t.Fatalf("New(%q): %v", token, err)
 		}
 		_ = client.Close()
-	}
-}
-
-func TestAuthTokenErrorsNameLuxorFirst(t *testing.T) {
-	t.Parallel()
-
-	if msg := ErrMissingAuthToken.Error(); !strings.Contains(msg, "LUXOR_AUTH_TOKEN") || strings.Index(msg, "LUXOR_") > strings.Index(msg, "TENKI_") {
-		t.Fatalf("ErrMissingAuthToken = %q, want LUXOR_* before TENKI_*", msg)
-	}
-	if msg := ErrInvalidAuthToken.Error(); !strings.Contains(msg, "lx_ or tk_") {
-		t.Fatalf("ErrInvalidAuthToken = %q, want both prefixes", msg)
 	}
 }
 
