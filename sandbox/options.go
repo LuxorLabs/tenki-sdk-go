@@ -1102,6 +1102,8 @@ type execConfig struct {
 	onOutput       func(Output)
 	maxOutputBytes int
 	secrets        bool
+	user           string
+	privileged     bool
 }
 
 func defaultExecConfig() execConfig {
@@ -1208,6 +1210,47 @@ func WithMaxOutputBytes(n int) ExecOption {
 func WithSecrets() ExecOption {
 	return execOptionFunc(func(cfg *execConfig) {
 		cfg.secrets = true
+	})
+}
+
+// WithUser runs the command as the named guest account, such as "root", with that account's
+// groups, HOME, USER and LOGNAME. Without it the command runs as the session user.
+// It also makes a file call act as that account. The returned UserOption works as an ExecOption and a FileOption.
+func WithUser(name string) UserOption {
+	return UserOption{name: name}
+}
+
+// UserOption names the guest account a command or file call acts as.
+type UserOption struct{ name string }
+
+func (o UserOption) applyExec(cfg *execConfig) { cfg.user = o.name }
+
+func (o UserOption) applyFile(cfg *fileConfig) { cfg.user = o.name }
+
+// FileOption configures a file call.
+type FileOption interface {
+	applyFile(*fileConfig)
+}
+
+type fileConfig struct {
+	user string
+}
+
+func newFileConfig(opts []FileOption) fileConfig {
+	var cfg fileConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt.applyFile(&cfg)
+		}
+	}
+	return cfg
+}
+
+// WithPrivileged runs the command as root but keeps the session user's environment.
+// Prefer WithUser("root"), which also sets root's HOME, USER and LOGNAME.
+func WithPrivileged() ExecOption {
+	return execOptionFunc(func(cfg *execConfig) {
+		cfg.privileged = true
 	})
 }
 

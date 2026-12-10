@@ -222,6 +222,14 @@ func legacyGuestCapabilityError(msg string, err error) *CapabilityUnavailableErr
 	return &CapabilityUnavailableError{Primitive: m[1], Message: msg, Err: err}
 }
 
+// errSessionHandleClosed is a session handle closed or released, whatever the call.
+var errSessionHandleClosed = errors.New("sandbox: session handle closed or released")
+
+// errRunAsUserUnsupported is a host that would ignore RunOptions.User and run the command as the session user.
+const errRunAsUserUnsupported = "this sandbox's host does not support running commands as a user"
+
+const errFileUserUnsupported = "this sandbox's host does not support file calls as a user"
+
 type CapabilityUnavailableError struct {
 	Primitive string
 	Message   string

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +20,27 @@ type routingEngineHandler struct {
 	sandboxv1connect.UnimplementedSandboxServiceHandler
 	sessionID         string
 	dataPlaneEndpoint string
+	hostRunsAsUser    bool
+	hostAnswers       []bool
+	hostFilesAsUser   bool
+	renewals          atomic.Int32
+}
+
+func (h *routingEngineHandler) CreateSessionCredential(context.Context, *connect.Request[sandboxv1.CreateSessionCredentialRequest]) (*connect.Response[sandboxv1.CreateSessionCredentialResponse], error) {
+	renewal := int(h.renewals.Add(1))
+	supported := h.hostRunsAsUser
+	if len(h.hostAnswers) > 0 {
+		supported = h.hostAnswers[min(renewal, len(h.hostAnswers))-1]
+	}
+	return connect.NewResponse(&sandboxv1.CreateSessionCredentialResponse{
+		DataPlaneEndpoint: h.dataPlaneEndpoint,
+		Credential: &sandboxv1.SessionCredential{
+			Credential:         "test-session-cert",
+			ExpiresAt:          timestamppb.New(time.Now().Add(time.Hour)),
+			RunAsUserSupported: supported,
+			FileUserSupported:  h.hostFilesAsUser,
+		},
+	}), nil
 }
 
 func (h *routingEngineHandler) CreateSession(context.Context, *connect.Request[sandboxv1.CreateSessionRequest]) (*connect.Response[sandboxv1.CreateSessionResponse], error) {

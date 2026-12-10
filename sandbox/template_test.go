@@ -336,6 +336,24 @@ func TestTemplateBuildFromProtoPreservesBuildSecretKeys(t *testing.T) {
 	}
 }
 
+func TestTemplateBuildFromProtoCarriesUsers(t *testing.T) {
+	t.Parallel()
+
+	defaultUser := "user"
+	build := templateBuildFromProto(&sandboxv1.TemplateBuild{
+		Provenance: &sandboxv1.TemplateBuildProvenance{DefaultUser: &defaultUser},
+		Failure: &sandboxv1.TemplateBuildFailure{
+			Code: "BUILD_STEP_FAILED", Step: &sandboxv1.TemplateBuildStepReference{Kind: "run", Label: "Step 1", User: "root"},
+		},
+	})
+	if build.Provenance.DefaultUser != "user" || build.Failure.Step.User != "root" {
+		t.Fatalf("users = %q, %q", build.Provenance.DefaultUser, build.Failure.Step.User)
+	}
+	if plain := templateBuildFromProto(&sandboxv1.TemplateBuild{Provenance: &sandboxv1.TemplateBuildProvenance{}}); plain.Provenance.DefaultUser != "" {
+		t.Fatalf("a build without a default user reports %q", plain.Provenance.DefaultUser)
+	}
+}
+
 func TestWaitForTemplateBuild(t *testing.T) {
 	t.Parallel()
 

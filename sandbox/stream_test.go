@@ -42,6 +42,10 @@ func (h *streamTestHandler) ResumeSession(_ context.Context, req *connect.Reques
 type dataPlaneRunTestHandler struct {
 	sandboxv1connect.UnimplementedSandboxSessionDataPlaneServiceHandler
 	t *testing.T
+	// predatesUser answers like a host that does not echo RunStart.user.
+	predatesUser bool
+	// ignoresKill never ends the run after the signal it records, like a host that ignores SIGKILL.
+	ignoresKill bool
 
 	mu                sync.Mutex
 	starts            []*sandboxv1.RunStart
@@ -83,12 +87,17 @@ func (h *dataPlaneRunTestHandler) Run(
 	h.mu.Lock()
 	h.starts = append(h.starts, start)
 	runErr := h.runErrorsByCwd[start.GetCwd()]
+	predatesUser, requireSignal, ignoresKill := h.predatesUser, h.requireSignal, h.ignoresKill
 	h.mu.Unlock()
 	if runErr != nil {
 		return runErr
 	}
+	started := &sandboxv1.RunStarted{Pid: 42}
+	if !predatesUser {
+		started.User = start.GetUser()
+	}
 	if err := stream.Send(&sandboxv1.SandboxSessionDataPlaneServiceRunResponse{Frame: &sandboxv1.RunResponse{
-		Payload: &sandboxv1.RunResponse_Started{Started: &sandboxv1.RunStarted{Pid: 42}},
+		Payload: &sandboxv1.RunResponse_Started{Started: started},
 	}}); err != nil {
 		return err
 	}
@@ -110,7 +119,7 @@ func (h *dataPlaneRunTestHandler) Run(
 			}
 		}
 	}
-	if h.requireSignal {
+	if requireSignal {
 		next, err := stream.Receive()
 		if err != nil {
 			return err
@@ -124,6 +133,10 @@ func (h *dataPlaneRunTestHandler) Run(
 		h.followups = append(h.followups, kind)
 		h.signals = append(h.signals, signal.GetSignal())
 		h.mu.Unlock()
+		if ignoresKill {
+			<-ctx.Done()
+			return ctx.Err()
+		}
 	}
 	if err := stream.Send(&sandboxv1.SandboxSessionDataPlaneServiceRunResponse{Frame: &sandboxv1.RunResponse{
 		Payload: &sandboxv1.RunResponse_Stdout{Stdout: []byte("out")},

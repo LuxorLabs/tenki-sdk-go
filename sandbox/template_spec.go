@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -30,6 +31,21 @@ const maxTemplatePathLength = 4096
 
 var templateSecretTargetPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 var templateSecretNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,127}$`)
+
+// templateUserPattern matches a passwd account name or a uid without leading zeros.
+var templateUserPattern = regexp.MustCompile(`^[a-z_][a-z0-9_-]*$|^(0|[1-9][0-9]*)$`)
+
+// validTemplateUser reports whether user is an account name, or a uid the guest-agent resolves (at most 2147483647).
+func validTemplateUser(user string) bool {
+	if utf8.RuneCountInString(user) > 32 || !templateUserPattern.MatchString(user) {
+		return false
+	}
+	if user[0] >= '0' && user[0] <= '9' {
+		_, err := strconv.ParseUint(user, 10, 31)
+		return err == nil
+	}
+	return true
+}
 
 var templateUUIDPattern = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
@@ -119,6 +135,8 @@ type RunStepOptions struct {
 	Name    string
 	Workdir string
 	Timeout time.Duration
+	// User runs the step as this user. Only "root" is accepted; empty runs as the image's account.
+	User string
 }
 
 // StepOptions configures steps that only support a display name.
@@ -306,6 +324,15 @@ func (s TemplateSpec) Workdir(dir string) TemplateSpec {
 	})
 }
 
+// User sets the default user of sessions from this template, as a passwd name or a numeric uid. The build checks the
+// account exists and is not root after the last step; create it in a step, for example
+// Run("useradd -m user", RunStepOptions{User: "root"}). Other build steps keep running as the image's account.
+func (s TemplateSpec) User(user string) TemplateSpec {
+	return s.with(func(spec *sandboxv1.TemplateBuildSpec) {
+		spec.User = user
+	})
+}
+
 // BuildEnv merges persisted build-time environment variables.
 func (s TemplateSpec) BuildEnv(env map[string]string) TemplateSpec {
 	return s.with(func(spec *sandboxv1.TemplateBuildSpec) {
@@ -361,7 +388,7 @@ func firstOption[T any](opts []T) T {
 // Run appends a shell-form command step (executed with sh -lc).
 func (s TemplateSpec) Run(command string, opts ...RunStepOptions) TemplateSpec {
 	options := firstOption(opts)
-	run := &sandboxv1.TemplateRunStep{Command: command, Workdir: options.Workdir}
+	run := &sandboxv1.TemplateRunStep{Command: command, Workdir: options.Workdir, User: options.User}
 	if options.Timeout > 0 {
 		run.TimeoutSeconds = uint32(options.Timeout / time.Second)
 	}
@@ -371,7 +398,7 @@ func (s TemplateSpec) Run(command string, opts ...RunStepOptions) TemplateSpec {
 // RunArgs appends an argv-form command step (no shell).
 func (s TemplateSpec) RunArgs(argv []string, opts ...RunStepOptions) TemplateSpec {
 	options := firstOption(opts)
-	run := &sandboxv1.TemplateRunStep{Argv: append([]string(nil), argv...), Workdir: options.Workdir}
+	run := &sandboxv1.TemplateRunStep{Argv: append([]string(nil), argv...), Workdir: options.Workdir, User: options.User}
 	if options.Timeout > 0 {
 		run.TimeoutSeconds = uint32(options.Timeout / time.Second)
 	}
@@ -914,6 +941,9 @@ func (s TemplateSpec) Validate() error {
 	}
 	validateTemplateSpecBase(spec.Base, add)
 	validateOptionalAbsolutePath("workdir", spec.Workdir, add)
+	if spec.User != "" && !validTemplateUser(spec.User) {
+		add("user", "pattern", "user must be an account name or a uid without leading zeros (at most 2147483647), in at most 32 characters")
+	}
 	validateTemplateSpecContext(spec.Context, add)
 	if spec.Build != nil && len(spec.Build.Env) > 256 {
 		add("build.env", "max_pairs", "build env supports at most 256 variables")
@@ -1058,6 +1088,9 @@ func validateTemplateSpecSteps(spec *sandboxv1.TemplateBuildSpec, add func(field
 			validateOptionalAbsolutePath(prefix+".run.workdir", run.Workdir, add)
 			if run.TimeoutSeconds > 86400 {
 				add(prefix+".run.timeoutSeconds", "lte", "run timeout cannot exceed 86400 seconds")
+			}
+			if run.User != "" && run.User != "root" {
+				add(prefix+".run.user", "in", `run steps accept only user "root"`)
 			}
 		case *sandboxv1.TemplateStep_Copy:
 			if !hasContext {

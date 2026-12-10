@@ -28,8 +28,13 @@ type RunOptions struct {
 	// Timeout bounds the run's wall-clock duration; nil or zero means unbounded.
 	// The guest-agent enforces it and caps it at its own maximum, then reports a
 	// spent budget as CommandStatusTimedOut rather than as an error.
-	Timeout    *time.Duration
+	Timeout *time.Duration
+	// Privileged runs as root but keeps the session user's environment (HOME and the rest).
+	// Prefer User: "root", which also sets root's HOME, USER and LOGNAME.
 	Privileged bool
+	// User is the guest account to run as, such as "root", with that account's groups, HOME,
+	// USER and LOGNAME. Empty runs as the session user. With Privileged it must be "root".
+	User string
 	// WithSecrets adds the secrets delivered to the session; Env still wins.
 	WithSecrets bool
 	// StreamOnly requires draining stdout/stderr and leaves their Result fields empty.
@@ -231,11 +236,24 @@ func (c *Command) Stream(ctx context.Context) (*RunHandle, error) {
 	if c.opts.MaxOutputBytes < 0 {
 		return nil, fmt.Errorf("%w: MaxOutputBytes must not be negative, got %d", ErrInvalidArgument, c.opts.MaxOutputBytes)
 	}
+	if c.opts.Privileged && c.opts.User != "" && c.opts.User != "root" {
+		return nil, fmt.Errorf("%w: privileged runs as root; set User to \"root\" or leave it empty, not %q", ErrInvalidArgument, c.opts.User)
+	}
+	if c.opts.User != "" {
+		if err := c.session.requireRunAsUser(ctx); err != nil {
+			return nil, err
+		}
+	}
 	runCtx, cancel := context.WithCancel(ctx)
 	stream, started, err := c.openRunStream(runCtx)
 	if err != nil {
 		cancel()
 		return nil, err
+	}
+	// A host that predates User ignores it and runs as the session user; stop rather than accept that.
+	if c.opts.User != "" && started.GetUser() != c.opts.User {
+		stopRefusedRun(stream, cancel)
+		return nil, &CapabilityUnavailableError{Primitive: "run", Message: errRunAsUserUnsupported + "; the command was stopped"}
 	}
 
 	stdinReader, stdinWriter := io.Pipe()
@@ -254,6 +272,36 @@ func (c *Command) Stream(ctx context.Context) (*RunHandle, error) {
 	go h.pumpStdin(stdinReader)
 	go h.pumpResponses(stdoutWriter, stderrWriter, c.opts.StreamOnly, c.opts.MaxOutputBytes)
 	return h, nil
+}
+
+// refusedRunStopTimeout bounds the wait for a refused run's exit after it is killed; a var so tests can shorten it.
+var refusedRunStopTimeout = 5 * time.Second
+
+// stopRefusedRun kills a run the host started as the wrong user and waits a bounded time for its exit, so stopping it
+// does not rest on the stream teardown alone; cancel always runs.
+func stopRefusedRun(stream *dataPlaneRunStream, cancel context.CancelFunc) {
+	defer cancel()
+	kill := &sandboxv1.RunRequest{Payload: &sandboxv1.RunRequest_Signal{Signal: &sandboxv1.RunSignal{Signal: sandboxv1.RunSignal_SIG_KILL}}}
+	if stream.Send(kill) != nil {
+		return
+	}
+	_ = stream.CloseRequest()
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		for {
+			resp, err := stream.Receive()
+			if err != nil || resp.GetExit() != nil {
+				return
+			}
+		}
+	}()
+	timer := time.NewTimer(refusedRunStopTimeout)
+	defer timer.Stop()
+	select {
+	case <-exited:
+	case <-timer.C:
+	}
 }
 
 // openRunStream opens the Run stream and reads its first frame, re-minting the
@@ -275,6 +323,7 @@ func (c *Command) openRunStream(ctx context.Context) (*dataPlaneRunStream, *sand
 			Env:         c.opts.Env,
 			StreamStdin: true,
 			Privileged:  c.opts.Privileged,
+			User:        c.opts.User,
 			WithSecrets: c.opts.WithSecrets,
 		}
 		start.TimeoutMs = runTimeoutMs(c.opts.Timeout)

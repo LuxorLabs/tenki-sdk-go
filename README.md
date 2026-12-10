@@ -328,6 +328,32 @@ error. An abandoned process can keep running, and one that keeps writing output
 keeps its own stream alive indefinitely. To stop a process, cancel the context or
 signal it and `Wait()`. There is no reattach.
 
+### Running as another user
+
+Commands run as the session user. Set `WithUser` (or `RunOptions.User`) to run one as another guest
+account: the guest resolves the name in its own account database and runs the
+command with that account's uid, groups, `HOME`, `USER` and `LOGNAME`, so
+`WithUser("root")` gets uid 0 with full capabilities. A name the guest does not have
+fails the command instead of falling back to the session user, and a sandbox
+whose host or guest agent predates it refuses the command
+instead of running it as the session user. The command starts in the sandbox workdir unless
+you pass `WithDir`, as any command does, and a directory the account cannot enter fails the command.
+`WithPrivileged()` / `RunOptions.Privileged` instead runs as root with the session user's environment; prefer `WithUser("root")` unless you need that.
+
+```go
+res, err := sess.Exec(ctx, "sh", sandbox.WithArgs("-lc", "id -u && apt-get install -y jq"), sandbox.WithUser("root"))
+```
+
+File calls take the same user: `WithUser` (`ListOptions.User` for `List`) on a read, write, their streams, stat, mkdir, remove or list
+acts with that account's exact permissions, so it reaches whatever the account can and nothing more, and files it
+creates are owned by it. Relative paths resolve against the sandbox workdir. Replacing an existing file needs write
+permission on that file and keeps its permission bits; writes never follow a final symlink and never set setuid,
+setgid or sticky bits. A sandbox whose host or guest agent predates it refuses the call before sending it.
+
+```go
+err := sess.WriteFile(ctx, "/home/alice/notes.txt", []byte("hi"), sandbox.WithUser("alice"))
+```
+
 ### Session Git scope
 
 - `session.Git.Clone(ctx, repo, GitCloneParams)`

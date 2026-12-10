@@ -87,6 +87,8 @@ type TemplateBuildStepReference struct {
 	Kind  string
 	Name  string
 	Label string
+	// User is the user a run step ran as; empty for the image's account.
+	User string
 }
 
 type TemplateBuildLogEvent struct {
@@ -114,6 +116,8 @@ type TemplateBuildProvenance struct {
 	RequestedGitRef      string
 	ResolvedGitCommitSHA string
 	BuildSecretKeys      []string
+	// DefaultUser is the default user the build recorded for sessions from its image.
+	DefaultUser string
 }
 
 type TemplateBuildFailure struct {
@@ -677,6 +681,7 @@ func templateBuildFromProto(protoBuild *sandboxv1.TemplateBuild) *TemplateBuild 
 			RequestedGitRef:      provenance.GetRequestedGitRef(),
 			ResolvedGitCommitSHA: provenance.GetResolvedGitCommitSha(),
 			BuildSecretKeys:      append([]string(nil), provenance.GetBuildSecretKeys()...),
+			DefaultUser:          provenance.GetDefaultUser(),
 		}
 	}
 	if failure := protoBuild.Failure; failure != nil {
@@ -696,7 +701,7 @@ func templateBuildStepFromProto(step *sandboxv1.TemplateBuildStepReference) *Tem
 	if step == nil {
 		return nil
 	}
-	return &TemplateBuildStepReference{Index: step.Index, Kind: step.Kind, Name: step.GetName(), Label: step.Label}
+	return &TemplateBuildStepReference{Index: step.Index, Kind: step.Kind, Name: step.GetName(), Label: step.Label, User: step.GetUser()}
 }
 
 func templateBuildLogStreamFromProto(stream sandboxv1.TemplateBuildLogStream) string {

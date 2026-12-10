@@ -763,14 +763,19 @@ func (x *TemplateResources) GetDiskSizeGb() int32 {
 type TemplateBuildSpec struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// tenki.template.v1 is deprecated; the server normalizes it to luxor.template.v1.
-	SpecVersion   string               `protobuf:"bytes,1,opt,name=spec_version,json=specVersion,proto3" json:"spec_version,omitempty"`
-	Base          *TemplateBase        `protobuf:"bytes,2,opt,name=base,proto3" json:"base,omitempty"`
-	Workdir       string               `protobuf:"bytes,3,opt,name=workdir,proto3" json:"workdir,omitempty"`
-	Context       *TemplateContext     `protobuf:"bytes,4,opt,name=context,proto3" json:"context,omitempty"`
-	Build         *TemplateBuildConfig `protobuf:"bytes,5,opt,name=build,proto3" json:"build,omitempty"`
-	Steps         []*TemplateStep      `protobuf:"bytes,6,rep,name=steps,proto3" json:"steps,omitempty"`
-	Runtime       *TemplateRuntime     `protobuf:"bytes,7,opt,name=runtime,proto3" json:"runtime,omitempty"`
-	Resources     *TemplateResources   `protobuf:"bytes,8,opt,name=resources,proto3" json:"resources,omitempty"`
+	SpecVersion string               `protobuf:"bytes,1,opt,name=spec_version,json=specVersion,proto3" json:"spec_version,omitempty"`
+	Base        *TemplateBase        `protobuf:"bytes,2,opt,name=base,proto3" json:"base,omitempty"`
+	Workdir     string               `protobuf:"bytes,3,opt,name=workdir,proto3" json:"workdir,omitempty"`
+	Context     *TemplateContext     `protobuf:"bytes,4,opt,name=context,proto3" json:"context,omitempty"`
+	Build       *TemplateBuildConfig `protobuf:"bytes,5,opt,name=build,proto3" json:"build,omitempty"`
+	Steps       []*TemplateStep      `protobuf:"bytes,6,rep,name=steps,proto3" json:"steps,omitempty"`
+	Runtime     *TemplateRuntime     `protobuf:"bytes,7,opt,name=runtime,proto3" json:"runtime,omitempty"`
+	Resources   *TemplateResources   `protobuf:"bytes,8,opt,name=resources,proto3" json:"resources,omitempty"`
+	// Default user of sessions from this template, as a passwd name or a numeric uid. The build checks it exists
+	// and is not root after the last step, then records it in the snapshot. Empty keeps the default user the base
+	// records (a parent template's), or the image's account when it records none. Build steps without their own user
+	// run as the image's account.
+	User          string `protobuf:"bytes,9,opt,name=user,proto3" json:"user,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -859,6 +864,13 @@ func (x *TemplateBuildSpec) GetResources() *TemplateResources {
 		return x.Resources
 	}
 	return nil
+}
+
+func (x *TemplateBuildSpec) GetUser() string {
+	if x != nil {
+		return x.User
+	}
+	return ""
 }
 
 type TemplateBase struct {
@@ -1483,8 +1495,10 @@ type TemplateRunStep struct {
 	Argv           []string `protobuf:"bytes,2,rep,name=argv,proto3" json:"argv,omitempty"`
 	Workdir        string   `protobuf:"bytes,3,opt,name=workdir,proto3" json:"workdir,omitempty"`
 	TimeoutSeconds uint32   `protobuf:"varint,4,opt,name=timeout_seconds,json=timeoutSeconds,proto3" json:"timeout_seconds,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Runs the step as this user. Only "root" is accepted; empty runs as the image's account.
+	User          string `protobuf:"bytes,5,opt,name=user,proto3" json:"user,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TemplateRunStep) Reset() {
@@ -1543,6 +1557,13 @@ func (x *TemplateRunStep) GetTimeoutSeconds() uint32 {
 		return x.TimeoutSeconds
 	}
 	return 0
+}
+
+func (x *TemplateRunStep) GetUser() string {
+	if x != nil {
+		return x.User
+	}
+	return ""
 }
 
 type TemplateCopyStep struct {
@@ -2680,11 +2701,13 @@ func (x *TemplateBuild) GetFailure() *TemplateBuildFailure {
 }
 
 type TemplateBuildStepReference struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Index         int32                  `protobuf:"varint,1,opt,name=index,proto3" json:"index,omitempty"`
-	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
-	Name          *string                `protobuf:"bytes,3,opt,name=name,proto3,oneof" json:"name,omitempty"`
-	Label         string                 `protobuf:"bytes,4,opt,name=label,proto3" json:"label,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Index int32                  `protobuf:"varint,1,opt,name=index,proto3" json:"index,omitempty"`
+	Kind  string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	Name  *string                `protobuf:"bytes,3,opt,name=name,proto3,oneof" json:"name,omitempty"`
+	Label string                 `protobuf:"bytes,4,opt,name=label,proto3" json:"label,omitempty"`
+	// The user a run step ran as; empty for the image's account.
+	User          string `protobuf:"bytes,5,opt,name=user,proto3" json:"user,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2743,6 +2766,13 @@ func (x *TemplateBuildStepReference) GetName() string {
 func (x *TemplateBuildStepReference) GetLabel() string {
 	if x != nil {
 		return x.Label
+	}
+	return ""
+}
+
+func (x *TemplateBuildStepReference) GetUser() string {
+	if x != nil {
+		return x.User
 	}
 	return ""
 }
@@ -2986,8 +3016,10 @@ type TemplateBuildProvenance struct {
 	RequestedGitRef      *string                `protobuf:"bytes,1,opt,name=requested_git_ref,json=requestedGitRef,proto3,oneof" json:"requested_git_ref,omitempty"`
 	ResolvedGitCommitSha *string                `protobuf:"bytes,2,opt,name=resolved_git_commit_sha,json=resolvedGitCommitSha,proto3,oneof" json:"resolved_git_commit_sha,omitempty"`
 	BuildSecretKeys      []string               `protobuf:"bytes,3,rep,name=build_secret_keys,json=buildSecretKeys,proto3" json:"build_secret_keys,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// The default user the build recorded for sessions from its snapshot.
+	DefaultUser   *string `protobuf:"bytes,4,opt,name=default_user,json=defaultUser,proto3,oneof" json:"default_user,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TemplateBuildProvenance) Reset() {
@@ -3039,6 +3071,13 @@ func (x *TemplateBuildProvenance) GetBuildSecretKeys() []string {
 		return x.BuildSecretKeys
 	}
 	return nil
+}
+
+func (x *TemplateBuildProvenance) GetDefaultUser() string {
+	if x != nil && x.DefaultUser != nil {
+		return *x.DefaultUser
+	}
+	return ""
 }
 
 type TemplateBuildFailure struct {
@@ -4981,7 +5020,7 @@ const file_tenki_sandbox_v1_template_proto_rawDesc = "" +
 	"\x16memory_mb.aligned_2mib\x12\"memory_mb must be aligned to 2 MiB\x1a\rthis % 2 == 0\x1a\x06\x18\x80\x80 (\x00R\bmemoryMb\x12\x8d\x01\n" +
 	"\fdisk_size_gb\x18\x03 \x01(\x05Bk\xbaHh\xba\x01_\n" +
 	"\x18disk_size_gb.zero_or_min\x12+disk_size_gb must be 0 or between 5 and 100\x1a\x16this == 0 || this >= 5\x1a\x04\x18d(\x00R\n" +
-	"diskSizeGb\"\x9d\x05\n" +
+	"diskSizeGb\"\xe4\x05\n" +
 	"\x11TemplateBuildSpec\x12N\n" +
 	"\fspec_version\x18\x01 \x01(\tB+\xbaH(r&R\x11tenki.template.v1R\x11luxor.template.v1R\vspecVersion\x12:\n" +
 	"\x04base\x18\x02 \x01(\v2\x1e.tenki.sandbox.v1.TemplateBaseB\x06\xbaH\x03\xc8\x01\x01R\x04base\x12+\n" +
@@ -4990,7 +5029,8 @@ const file_tenki_sandbox_v1_template_proto_rawDesc = "" +
 	"\x05build\x18\x05 \x01(\v2%.tenki.sandbox.v1.TemplateBuildConfigR\x05build\x12?\n" +
 	"\x05steps\x18\x06 \x03(\v2\x1e.tenki.sandbox.v1.TemplateStepB\t\xbaH\x06\x92\x01\x03\x10\x80\x02R\x05steps\x12;\n" +
 	"\aruntime\x18\a \x01(\v2!.tenki.sandbox.v1.TemplateRuntimeR\aruntime\x12A\n" +
-	"\tresources\x18\b \x01(\v2#.tenki.sandbox.v1.TemplateResourcesR\tresources:\x93\x01\xbaH\x8f\x01\x1a\x8c\x01\n" +
+	"\tresources\x18\b \x01(\v2#.tenki.sandbox.v1.TemplateResourcesR\tresources\x12E\n" +
+	"\x04user\x18\t \x01(\tB1\xbaH.r,\x18 2(^$|^[a-z_][a-z0-9_-]*$|^(0|[1-9][0-9]*)$R\x04user:\x93\x01\xbaH\x8f\x01\x1a\x8c\x01\n" +
 	")template_build_spec.copy_requires_context\x12 copy steps require a Git context\x1a=!this.steps.exists(step, has(step.copy)) || has(this.context)\"\xa4\x02\n" +
 	"\fTemplateBase\x12\x1f\n" +
 	"\x05image\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01H\x00R\x05image\x12+\n" +
@@ -5044,12 +5084,14 @@ const file_tenki_sandbox_v1_template_proto_rawDesc = "" +
 	"\x03bun\x18\f \x01(\v2%.tenki.sandbox.v1.TemplatePackageStepH\x00R\x03bun:\x9f\x02\xbaH\x9b\x02\x1a\x98\x02\n" +
 	" template_step.operation_required\x12&exactly one step operation is required\x1a\xcb\x01has(this.run) || has(this.copy) || has(this.write_file) || has(this.mkdir) || has(this.remove) || has(this.rename) || has(this.symlink) || has(this.apt) || has(this.pip) || has(this.npm) || has(this.bun)B\v\n" +
 	"\toperationB\a\n" +
-	"\x05_name\"\xb9\x02\n" +
+	"\x05_name\"\xdc\x02\n" +
 	"\x0fTemplateRunStep\x12\x18\n" +
 	"\acommand\x18\x01 \x01(\tR\acommand\x12#\n" +
 	"\x04argv\x18\x02 \x03(\tB\x0f\xbaH\f\x92\x01\t\x10\x80\b\"\x04r\x02\x10\x01R\x04argv\x12+\n" +
 	"\aworkdir\x18\x03 \x01(\tB\x11\xbaH\x0er\f\x18\x80 2\a^$|^/.*R\aworkdir\x122\n" +
-	"\x0ftimeout_seconds\x18\x04 \x01(\rB\t\xbaH\x06*\x04\x18\x80\xa3\x05R\x0etimeoutSeconds:\x85\x01\xbaH\x81\x01\x1a\x7f\n" +
+	"\x0ftimeout_seconds\x18\x04 \x01(\rB\t\xbaH\x06*\x04\x18\x80\xa3\x05R\x0etimeoutSeconds\x12!\n" +
+	"\x04user\x18\x05 \x01(\tB\r\xbaH\n" +
+	"r\bR\x00R\x04rootR\x04user:\x85\x01\xbaH\x81\x01\x1a\x7f\n" +
 	"!template_run_step.command_or_argv\x12*exactly one of command or argv is required\x1a.(this.command != '') != (this.argv.size() > 0)\"\x8d\x02\n" +
 	"\x10TemplateCopyStep\x12\x1c\n" +
 	"\x03src\x18\x01 \x01(\tB\n" +
@@ -5178,12 +5220,13 @@ const file_tenki_sandbox_v1_template_proto_rawDesc = "" +
 	"_spec_hashB\x0f\n" +
 	"\r_image_digestB\x13\n" +
 	"\x11_image_digest_refB\r\n" +
-	"\v_legacy_ref\"\x87\x01\n" +
+	"\v_legacy_ref\"\x9b\x01\n" +
 	"\x1aTemplateBuildStepReference\x12\x1d\n" +
 	"\x05index\x18\x01 \x01(\x05B\a\xbaH\x04\x1a\x02(\x00R\x05index\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x17\n" +
 	"\x04name\x18\x03 \x01(\tH\x00R\x04name\x88\x01\x01\x12\x14\n" +
-	"\x05label\x18\x04 \x01(\tR\x05labelB\a\n" +
+	"\x05label\x18\x04 \x01(\tR\x05label\x12\x12\n" +
+	"\x04user\x18\x05 \x01(\tR\x04userB\a\n" +
 	"\x05_name\"\xff\x01\n" +
 	"\x15TemplateBuildLogEvent\x128\n" +
 	"\ttimestamp\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\ttimestamp\x12\x14\n" +
@@ -5202,13 +5245,15 @@ const file_tenki_sandbox_v1_template_proto_rawDesc = "" +
 	"\x12TemplateBuildEvent\x12;\n" +
 	"\x03log\x18\x01 \x01(\v2'.tenki.sandbox.v1.TemplateBuildLogEventH\x00R\x03log\x12J\n" +
 	"\bprogress\x18\x02 \x01(\v2,.tenki.sandbox.v1.TemplateBuildProgressEventH\x00R\bprogressB\a\n" +
-	"\x05event\"\x8a\x02\n" +
+	"\x05event\"\xc3\x02\n" +
 	"\x17TemplateBuildProvenance\x12/\n" +
 	"\x11requested_git_ref\x18\x01 \x01(\tH\x00R\x0frequestedGitRef\x88\x01\x01\x12`\n" +
 	"\x17resolved_git_commit_sha\x18\x02 \x01(\tB$\xbaH!r\x1f2\x1d^([0-9a-f]{40}|[0-9a-f]{64})$H\x01R\x14resolvedGitCommitSha\x88\x01\x01\x12*\n" +
-	"\x11build_secret_keys\x18\x03 \x03(\tR\x0fbuildSecretKeysB\x14\n" +
+	"\x11build_secret_keys\x18\x03 \x03(\tR\x0fbuildSecretKeys\x12&\n" +
+	"\fdefault_user\x18\x04 \x01(\tH\x02R\vdefaultUser\x88\x01\x01B\x14\n" +
 	"\x12_requested_git_refB\x1a\n" +
-	"\x18_resolved_git_commit_sha\"\x86\x01\n" +
+	"\x18_resolved_git_commit_shaB\x0f\n" +
+	"\r_default_user\"\x86\x01\n" +
 	"\x14TemplateBuildFailure\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12@\n" +

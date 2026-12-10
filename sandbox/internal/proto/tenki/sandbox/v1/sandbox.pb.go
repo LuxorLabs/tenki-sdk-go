@@ -5557,11 +5557,17 @@ func (x *TemplateRuntimeFailure) GetReason() string {
 }
 
 type SessionCredential struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Credential    string                 `protobuf:"bytes,1,opt,name=credential,proto3" json:"credential,omitempty"`
-	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Credential string                 `protobuf:"bytes,1,opt,name=credential,proto3" json:"credential,omitempty"`
+	ExpiresAt  *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	// The session's host runs commands as a named RunStart.user; a host that does not would run them as the session user.
+	// False until the session is placed, so clients renew the credential before refusing.
+	RunAsUserSupported bool `protobuf:"varint,3,opt,name=run_as_user_supported,json=runAsUserSupported,proto3" json:"run_as_user_supported,omitempty"`
+	// The session's host acts on file calls as their named user; a host that does not would act as the default user.
+	// False until the session is placed, like run_as_user_supported.
+	FileUserSupported bool `protobuf:"varint,4,opt,name=file_user_supported,json=fileUserSupported,proto3" json:"file_user_supported,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *SessionCredential) Reset() {
@@ -5606,6 +5612,20 @@ func (x *SessionCredential) GetExpiresAt() *timestamppb.Timestamp {
 		return x.ExpiresAt
 	}
 	return nil
+}
+
+func (x *SessionCredential) GetRunAsUserSupported() bool {
+	if x != nil {
+		return x.RunAsUserSupported
+	}
+	return false
+}
+
+func (x *SessionCredential) GetFileUserSupported() bool {
+	if x != nil {
+		return x.FileUserSupported
+	}
+	return false
 }
 
 type CreateSessionCredentialRequest struct {
@@ -10111,9 +10131,13 @@ type RunStart struct {
 	Pty         bool                   `protobuf:"varint,5,opt,name=pty,proto3" json:"pty,omitempty"`
 	StreamStdin bool                   `protobuf:"varint,6,opt,name=stream_stdin,json=streamStdin,proto3" json:"stream_stdin,omitempty"`
 	TimeoutMs   uint32                 `protobuf:"varint,7,opt,name=timeout_ms,json=timeoutMs,proto3" json:"timeout_ms,omitempty"`
-	Privileged  bool                   `protobuf:"varint,8,opt,name=privileged,proto3" json:"privileged,omitempty"`
+	// Runs as root with the session user's environment. Prefer user = "root".
+	Privileged bool `protobuf:"varint,8,opt,name=privileged,proto3" json:"privileged,omitempty"`
 	// Adds the session's delivered runtime secret environment; the caller's env still wins.
-	WithSecrets   bool `protobuf:"varint,9,opt,name=with_secrets,json=withSecrets,proto3" json:"with_secrets,omitempty"`
+	WithSecrets bool `protobuf:"varint,9,opt,name=with_secrets,json=withSecrets,proto3" json:"with_secrets,omitempty"`
+	// Guest account to run as, resolved by name in the guest; empty runs as the session user.
+	// Combined with privileged it must be "root".
+	User          string `protobuf:"bytes,10,opt,name=user,proto3" json:"user,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -10209,6 +10233,13 @@ func (x *RunStart) GetWithSecrets() bool {
 		return x.WithSecrets
 	}
 	return false
+}
+
+func (x *RunStart) GetUser() string {
+	if x != nil {
+		return x.User
+	}
+	return ""
 }
 
 type RunSignal struct {
@@ -10406,8 +10437,10 @@ type RunStarted struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	Pid              uint64                 `protobuf:"varint,1,opt,name=pid,proto3" json:"pid,omitempty"`
 	StdinWindowBytes uint32                 `protobuf:"varint,2,opt,name=stdin_window_bytes,json=stdinWindowBytes,proto3" json:"stdin_window_bytes,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Echoes RunStart.user; a host that predates it leaves it empty, so callers that asked for a user refuse the run.
+	User          string `protobuf:"bytes,3,opt,name=user,proto3" json:"user,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RunStarted) Reset() {
@@ -10452,6 +10485,13 @@ func (x *RunStarted) GetStdinWindowBytes() uint32 {
 		return x.StdinWindowBytes
 	}
 	return 0
+}
+
+func (x *RunStarted) GetUser() string {
+	if x != nil {
+		return x.User
+	}
+	return ""
 }
 
 type RunExit struct {
@@ -11112,10 +11152,12 @@ func (x *GitOperationResponse) GetOutput() string {
 }
 
 type WriteFileRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	Content       []byte                 `protobuf:"bytes,3,opt,name=content,proto3" json:"content,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Path      string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	Content   []byte                 `protobuf:"bytes,3,opt,name=content,proto3" json:"content,omitempty"`
+	// Guest account the call acts as, such as "root"; empty uses the default user.
+	User          string `protobuf:"bytes,4,opt,name=user,proto3" json:"user,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -11171,6 +11213,13 @@ func (x *WriteFileRequest) GetContent() []byte {
 	return nil
 }
 
+func (x *WriteFileRequest) GetUser() string {
+	if x != nil {
+		return x.User
+	}
+	return ""
+}
+
 type WriteFileResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
@@ -11224,9 +11273,11 @@ func (x *WriteFileResponse) GetSizeBytes() int64 {
 }
 
 type ReadFileRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Path      string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// Guest account the call acts as, such as "root"; empty uses the default user.
+	User          string `protobuf:"bytes,3,opt,name=user,proto3" json:"user,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -11271,6 +11322,13 @@ func (x *ReadFileRequest) GetSessionId() string {
 func (x *ReadFileRequest) GetPath() string {
 	if x != nil {
 		return x.Path
+	}
+	return ""
+}
+
+func (x *ReadFileRequest) GetUser() string {
+	if x != nil {
+		return x.User
 	}
 	return ""
 }
@@ -11328,12 +11386,14 @@ func (x *ReadFileResponse) GetContent() []byte {
 }
 
 type ReadFileStreamRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	Offset        int64                  `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
-	Length        int64                  `protobuf:"varint,4,opt,name=length,proto3" json:"length,omitempty"`
-	ChunkBytes    uint32                 `protobuf:"varint,5,opt,name=chunk_bytes,json=chunkBytes,proto3" json:"chunk_bytes,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	SessionId  string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Path       string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	Offset     int64                  `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
+	Length     int64                  `protobuf:"varint,4,opt,name=length,proto3" json:"length,omitempty"`
+	ChunkBytes uint32                 `protobuf:"varint,5,opt,name=chunk_bytes,json=chunkBytes,proto3" json:"chunk_bytes,omitempty"`
+	// Guest account the call acts as, such as "root"; empty uses the default user.
+	User          string `protobuf:"bytes,6,opt,name=user,proto3" json:"user,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -11401,6 +11461,13 @@ func (x *ReadFileStreamRequest) GetChunkBytes() uint32 {
 		return x.ChunkBytes
 	}
 	return 0
+}
+
+func (x *ReadFileStreamRequest) GetUser() string {
+	if x != nil {
+		return x.User
+	}
+	return ""
 }
 
 type ReadFileStreamResponse struct {
@@ -11556,9 +11623,11 @@ type WriteFileStreamStart struct {
 	Privileged bool `protobuf:"varint,6,opt,name=privileged,proto3" json:"privileged,omitempty"`
 	// Marks this stream as one part of a parallel write. Parts that share upload_id write their bytes at
 	// offset into one temp file, which is renamed to path once total_size bytes have arrived. truncate is ignored.
-	UploadId      string `protobuf:"bytes,7,opt,name=upload_id,json=uploadId,proto3" json:"upload_id,omitempty"`
-	Offset        int64  `protobuf:"varint,8,opt,name=offset,proto3" json:"offset,omitempty"`
-	TotalSize     int64  `protobuf:"varint,9,opt,name=total_size,json=totalSize,proto3" json:"total_size,omitempty"`
+	UploadId  string `protobuf:"bytes,7,opt,name=upload_id,json=uploadId,proto3" json:"upload_id,omitempty"`
+	Offset    int64  `protobuf:"varint,8,opt,name=offset,proto3" json:"offset,omitempty"`
+	TotalSize int64  `protobuf:"varint,9,opt,name=total_size,json=totalSize,proto3" json:"total_size,omitempty"`
+	// Guest account the call acts as, such as "root"; empty uses the default user. With privileged it must resolve to root.
+	User          string `protobuf:"bytes,10,opt,name=user,proto3" json:"user,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -11656,6 +11725,13 @@ func (x *WriteFileStreamStart) GetTotalSize() int64 {
 	return 0
 }
 
+func (x *WriteFileStreamStart) GetUser() string {
+	if x != nil {
+		return x.User
+	}
+	return ""
+}
+
 type WriteFileStreamResponse struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	BytesWritten int64                  `protobuf:"varint,1,opt,name=bytes_written,json=bytesWritten,proto3" json:"bytes_written,omitempty"`
@@ -11727,9 +11803,11 @@ func (x *WriteFileStreamResponse) GetCommitted() bool {
 }
 
 type StatRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Path      string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// Guest account the call acts as, such as "root"; empty uses the default user.
+	User          string `protobuf:"bytes,3,opt,name=user,proto3" json:"user,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -11774,6 +11852,13 @@ func (x *StatRequest) GetSessionId() string {
 func (x *StatRequest) GetPath() string {
 	if x != nil {
 		return x.Path
+	}
+	return ""
+}
+
+func (x *StatRequest) GetUser() string {
+	if x != nil {
+		return x.User
 	}
 	return ""
 }
@@ -11880,11 +11965,13 @@ func (x *StatResponse) GetSupportsParallelFileWrites() bool {
 }
 
 type MkdirRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	Mode          uint32                 `protobuf:"varint,3,opt,name=mode,proto3" json:"mode,omitempty"`
-	Recursive     bool                   `protobuf:"varint,4,opt,name=recursive,proto3" json:"recursive,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Path      string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	Mode      uint32                 `protobuf:"varint,3,opt,name=mode,proto3" json:"mode,omitempty"`
+	Recursive bool                   `protobuf:"varint,4,opt,name=recursive,proto3" json:"recursive,omitempty"`
+	// Guest account the call acts as, such as "root"; empty uses the default user.
+	User          string `protobuf:"bytes,5,opt,name=user,proto3" json:"user,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -11947,6 +12034,13 @@ func (x *MkdirRequest) GetRecursive() bool {
 	return false
 }
 
+func (x *MkdirRequest) GetUser() string {
+	if x != nil {
+		return x.User
+	}
+	return ""
+}
+
 type MkdirResponse struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	ModifiedUnixNs int64                  `protobuf:"varint,1,opt,name=modified_unix_ns,json=modifiedUnixNs,proto3" json:"modified_unix_ns,omitempty"`
@@ -11992,10 +12086,12 @@ func (x *MkdirResponse) GetModifiedUnixNs() int64 {
 }
 
 type RemoveRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	Recursive     bool                   `protobuf:"varint,3,opt,name=recursive,proto3" json:"recursive,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Path      string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	Recursive bool                   `protobuf:"varint,3,opt,name=recursive,proto3" json:"recursive,omitempty"`
+	// Guest account the call acts as, such as "root"; empty uses the default user.
+	User          string `protobuf:"bytes,4,opt,name=user,proto3" json:"user,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -12049,6 +12145,13 @@ func (x *RemoveRequest) GetRecursive() bool {
 		return x.Recursive
 	}
 	return false
+}
+
+func (x *RemoveRequest) GetUser() string {
+	if x != nil {
+		return x.User
+	}
+	return ""
 }
 
 type RemoveResponse struct {
@@ -12108,6 +12211,8 @@ type ListRequest struct {
 	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	IncludeHidden bool                   `protobuf:"varint,3,opt,name=include_hidden,json=includeHidden,proto3" json:"include_hidden,omitempty"`
+	// Guest account the call acts as, such as "root"; empty uses the default user.
+	User          string `protobuf:"bytes,4,opt,name=user,proto3" json:"user,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -12161,6 +12266,13 @@ func (x *ListRequest) GetIncludeHidden() bool {
 		return x.IncludeHidden
 	}
 	return false
+}
+
+func (x *ListRequest) GetUser() string {
+	if x != nil {
+		return x.User
+	}
+	return ""
 }
 
 type ListResponse struct {
@@ -19577,13 +19689,15 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\x19data_plane_warm_endpoints\x18\x06 \x03(\tR\x16dataPlaneWarmEndpoints\"}\n" +
 	"\x16TemplateRuntimeFailure\x12B\n" +
 	"\asession\x18\x01 \x01(\v2 .tenki.sandbox.v1.SandboxSessionB\x06\xbaH\x03\xc8\x01\x01R\asession\x12\x1f\n" +
-	"\x06reason\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x06reason\"\x7f\n" +
+	"\x06reason\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x06reason\"\xe2\x01\n" +
 	"\x11SessionCredential\x12'\n" +
 	"\n" +
 	"credential\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\n" +
 	"credential\x12A\n" +
 	"\n" +
-	"expires_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampB\x06\xbaH\x03\xc8\x01\x01R\texpiresAt\"I\n" +
+	"expires_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampB\x06\xbaH\x03\xc8\x01\x01R\texpiresAt\x121\n" +
+	"\x15run_as_user_supported\x18\x03 \x01(\bR\x12runAsUserSupported\x12.\n" +
+	"\x13file_user_supported\x18\x04 \x01(\bR\x11fileUserSupported\"I\n" +
 	"\x1eCreateSessionCredentialRequest\x12'\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\"\xe9\x01\n" +
@@ -19936,7 +20050,7 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\x06signal\x18\x03 \x01(\v2\x1b.tenki.sandbox.v1.RunSignalH\x00R\x06signal\x12!\n" +
 	"\vstdin_close\x18\x04 \x01(\bH\x00R\n" +
 	"stdinCloseB\t\n" +
-	"\apayload\"\xc5\x03\n" +
+	"\apayload\"\x84\x04\n" +
 	"\bRunStart\x12'\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12\x1a\n" +
@@ -19950,7 +20064,9 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\n" +
 	"privileged\x18\b \x01(\bR\n" +
 	"privileged\x12!\n" +
-	"\fwith_secrets\x18\t \x01(\bR\vwithSecrets\x1a6\n" +
+	"\fwith_secrets\x18\t \x01(\bR\vwithSecrets\x12=\n" +
+	"\x04user\x18\n" +
+	" \x01(\tB)\xbaH&\xd8\x01\x01r!2\x1f^[A-Za-z_][A-Za-z0-9._-]{0,31}$R\x04user\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01:\\\xbaHY\x1aW\n" +
@@ -19972,11 +20088,12 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\x04exit\x18\x04 \x01(\v2\x19.tenki.sandbox.v1.RunExitH\x00R\x04exit\x126\n" +
 	"\x04flow\x18\x05 \x01(\v2 .tenki.sandbox.v1.RunFlowControlH\x00R\x04flow\x12\x1e\n" +
 	"\tkeepalive\x18\x06 \x01(\bH\x00R\tkeepaliveB\t\n" +
-	"\apayload\"L\n" +
+	"\apayload\"`\n" +
 	"\n" +
 	"RunStarted\x12\x10\n" +
 	"\x03pid\x18\x01 \x01(\x04R\x03pid\x12,\n" +
-	"\x12stdin_window_bytes\x18\x02 \x01(\rR\x10stdinWindowBytes\"\xe7\x02\n" +
+	"\x12stdin_window_bytes\x18\x02 \x01(\rR\x10stdinWindowBytes\x12\x12\n" +
+	"\x04user\x18\x03 \x01(\tR\x04user\"\xe7\x02\n" +
 	"\aRunExit\x12\x1b\n" +
 	"\texit_code\x18\x01 \x01(\x05R\bexitCode\x12\x16\n" +
 	"\x06signal\x18\x02 \x01(\tR\x06signal\x12\x1b\n" +
@@ -20049,23 +20166,25 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\".\n" +
 	"\x14GitOperationResponse\x12\x16\n" +
-	"\x06output\x18\x01 \x01(\tR\x06output\"r\n" +
+	"\x06output\x18\x01 \x01(\tR\x06output\"\xb1\x01\n" +
 	"\x10WriteFileRequest\x12'\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12\x1b\n" +
 	"\x04path\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x04path\x12\x18\n" +
-	"\acontent\x18\x03 \x01(\fR\acontent\"F\n" +
+	"\acontent\x18\x03 \x01(\fR\acontent\x12=\n" +
+	"\x04user\x18\x04 \x01(\tB)\xbaH&\xd8\x01\x01r!2\x1f^[A-Za-z_][A-Za-z0-9._-]{0,31}$R\x04user\"F\n" +
 	"\x11WriteFileResponse\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1d\n" +
 	"\n" +
-	"size_bytes\x18\x02 \x01(\x03R\tsizeBytes\"W\n" +
+	"size_bytes\x18\x02 \x01(\x03R\tsizeBytes\"\x96\x01\n" +
 	"\x0fReadFileRequest\x12'\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12\x1b\n" +
-	"\x04path\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x04path\"@\n" +
+	"\x04path\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x04path\x12=\n" +
+	"\x04user\x18\x03 \x01(\tB)\xbaH&\xd8\x01\x01r!2\x1f^[A-Za-z_][A-Za-z0-9._-]{0,31}$R\x04user\"@\n" +
 	"\x10ReadFileResponse\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x18\n" +
-	"\acontent\x18\x02 \x01(\fR\acontent\"\xae\x01\n" +
+	"\acontent\x18\x02 \x01(\fR\acontent\"\xed\x01\n" +
 	"\x15ReadFileStreamRequest\x12'\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12\x1b\n" +
@@ -20073,7 +20192,8 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\x06offset\x18\x03 \x01(\x03R\x06offset\x12\x16\n" +
 	"\x06length\x18\x04 \x01(\x03R\x06length\x12\x1f\n" +
 	"\vchunk_bytes\x18\x05 \x01(\rR\n" +
-	"chunkBytes\"]\n" +
+	"chunkBytes\x12=\n" +
+	"\x04user\x18\x06 \x01(\tB)\xbaH&\xd8\x01\x01r!2\x1f^[A-Za-z_][A-Za-z0-9._-]{0,31}$R\x04user\"]\n" +
 	"\x16ReadFileStreamResponse\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data\x12\x10\n" +
 	"\x03eof\x18\x02 \x01(\bR\x03eof\x12\x1d\n" +
@@ -20082,7 +20202,7 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\x16WriteFileStreamRequest\x12>\n" +
 	"\x05start\x18\x01 \x01(\v2&.tenki.sandbox.v1.WriteFileStreamStartH\x00R\x05start\x12\x14\n" +
 	"\x04data\x18\x02 \x01(\fH\x00R\x04dataB\t\n" +
-	"\apayload\"\x94\x02\n" +
+	"\apayload\"\xd3\x02\n" +
 	"\x14WriteFileStreamStart\x12'\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12\x1b\n" +
@@ -20096,16 +20216,19 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\tupload_id\x18\a \x01(\tR\buploadId\x12\x16\n" +
 	"\x06offset\x18\b \x01(\x03R\x06offset\x12\x1d\n" +
 	"\n" +
-	"total_size\x18\t \x01(\x03R\ttotalSize\"\x8d\x01\n" +
+	"total_size\x18\t \x01(\x03R\ttotalSize\x12=\n" +
+	"\x04user\x18\n" +
+	" \x01(\tB)\xbaH&\xd8\x01\x01r!2\x1f^[A-Za-z_][A-Za-z0-9._-]{0,31}$R\x04user\"\x8d\x01\n" +
 	"\x17WriteFileStreamResponse\x12#\n" +
 	"\rbytes_written\x18\x01 \x01(\x03R\fbytesWritten\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x1b\n" +
 	"\tupload_id\x18\x03 \x01(\tR\buploadId\x12\x1c\n" +
-	"\tcommitted\x18\x04 \x01(\bR\tcommitted\"S\n" +
+	"\tcommitted\x18\x04 \x01(\bR\tcommitted\"\x92\x01\n" +
 	"\vStatRequest\x12'\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12\x1b\n" +
-	"\x04path\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x04path\"\x98\x02\n" +
+	"\x04path\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x04path\x12=\n" +
+	"\x04user\x18\x03 \x01(\tB)\xbaH&\xd8\x01\x01r!2\x1f^[A-Za-z_][A-Za-z0-9._-]{0,31}$R\x04user\"\x98\x02\n" +
 	"\fStatResponse\x12\x16\n" +
 	"\x06exists\x18\x01 \x01(\bR\x06exists\x12\x12\n" +
 	"\x04size\x18\x02 \x01(\x03R\x04size\x12\x12\n" +
@@ -20115,28 +20238,31 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\n" +
 	"is_symlink\x18\x06 \x01(\bR\tisSymlink\x12%\n" +
 	"\x0esymlink_target\x18\a \x01(\tR\rsymlinkTarget\x12A\n" +
-	"\x1dsupports_parallel_file_writes\x18\b \x01(\bR\x1asupportsParallelFileWrites\"\x86\x01\n" +
+	"\x1dsupports_parallel_file_writes\x18\b \x01(\bR\x1asupportsParallelFileWrites\"\xc5\x01\n" +
 	"\fMkdirRequest\x12'\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12\x1b\n" +
 	"\x04path\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x04path\x12\x12\n" +
 	"\x04mode\x18\x03 \x01(\rR\x04mode\x12\x1c\n" +
-	"\trecursive\x18\x04 \x01(\bR\trecursive\"9\n" +
+	"\trecursive\x18\x04 \x01(\bR\trecursive\x12=\n" +
+	"\x04user\x18\x05 \x01(\tB)\xbaH&\xd8\x01\x01r!2\x1f^[A-Za-z_][A-Za-z0-9._-]{0,31}$R\x04user\"9\n" +
 	"\rMkdirResponse\x12(\n" +
-	"\x10modified_unix_ns\x18\x01 \x01(\x03R\x0emodifiedUnixNs\"s\n" +
+	"\x10modified_unix_ns\x18\x01 \x01(\x03R\x0emodifiedUnixNs\"\xb2\x01\n" +
 	"\rRemoveRequest\x12'\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12\x1b\n" +
 	"\x04path\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x04path\x12\x1c\n" +
-	"\trecursive\x18\x03 \x01(\bR\trecursive\"S\n" +
+	"\trecursive\x18\x03 \x01(\bR\trecursive\x12=\n" +
+	"\x04user\x18\x04 \x01(\tB)\xbaH&\xd8\x01\x01r!2\x1f^[A-Za-z_][A-Za-z0-9._-]{0,31}$R\x04user\"S\n" +
 	"\x0eRemoveResponse\x12\x18\n" +
 	"\aremoved\x18\x01 \x01(\bR\aremoved\x12'\n" +
-	"\x0fentries_removed\x18\x02 \x01(\x03R\x0eentriesRemoved\"z\n" +
+	"\x0fentries_removed\x18\x02 \x01(\x03R\x0eentriesRemoved\"\xb9\x01\n" +
 	"\vListRequest\x12'\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\tsessionId\x12\x1b\n" +
 	"\x04path\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\x04path\x12%\n" +
-	"\x0einclude_hidden\x18\x03 \x01(\bR\rincludeHidden\"E\n" +
+	"\x0einclude_hidden\x18\x03 \x01(\bR\rincludeHidden\x12=\n" +
+	"\x04user\x18\x04 \x01(\tB)\xbaH&\xd8\x01\x01r!2\x1f^[A-Za-z_][A-Za-z0-9._-]{0,31}$R\x04user\"E\n" +
 	"\fListResponse\x125\n" +
 	"\aentries\x18\x01 \x03(\v2\x1b.tenki.sandbox.v1.ListEntryR\aentries\"\x88\x01\n" +
 	"\tListEntry\x12\x12\n" +

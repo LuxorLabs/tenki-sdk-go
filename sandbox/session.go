@@ -117,9 +117,13 @@ type Session struct {
 	// for; empty means unbound, and the first endpoint resolved adopts it.
 	dataPlaneCredentialEndpoint string
 	dataPlaneExpiresAt          time.Time
-	dataPlaneClient             sandboxv1connect.SandboxSessionDataPlaneServiceClient
-	dataPlaneRelease            func()
-	dataPlaneFromHint           bool
+	// runAsUserSupported is the current credential's word that the session's host honours RunOptions.User.
+	runAsUserSupported bool
+	// fileUserSupported is the current credential's word that the session's host honours a file call's user.
+	fileUserSupported bool
+	dataPlaneClient   sandboxv1connect.SandboxSessionDataPlaneServiceClient
+	dataPlaneRelease  func()
+	dataPlaneFromHint bool
 	// dataPlaneLanes are extra connections to the data-plane host (lane i+1) for parallel transfers.
 	dataPlaneLanes        []sandboxv1connect.SandboxSessionDataPlaneServiceClient
 	dataPlaneLaneReleases []func()
@@ -677,6 +681,8 @@ func (s *Session) setDataPlaneCredentialLocked(credential *sandboxv1.SessionCred
 		return
 	}
 	s.dataPlaneCredential = newSecret(strings.TrimSpace(credential.GetCredential()))
+	s.runAsUserSupported = credential.GetRunAsUserSupported()
+	s.fileUserSupported = credential.GetFileUserSupported()
 	// The engine mints for the node currently serving the session.
 	s.dataPlaneCredentialEndpoint = s.dataPlaneEndpoint
 	if credential.GetExpiresAt() != nil {
@@ -792,7 +798,7 @@ func (s *Session) resolveDataPlane(ctx context.Context, verifyServing bool) (san
 	s.dataPlaneMu.RLock()
 	if s.dataPlaneClosed {
 		s.dataPlaneMu.RUnlock()
-		return nil, errors.New("sandbox: session handle closed or released")
+		return nil, errSessionHandleClosed
 	}
 	client := s.dataPlaneClient
 	credential := s.dataPlaneCredential.reveal()
@@ -1045,6 +1051,48 @@ func credentialRenewalBackoff(untilExpiry time.Duration) time.Duration {
 		return 10 * time.Millisecond
 	}
 	return time.Second
+}
+
+// requireRunAsUser refuses a named user before anything runs when the session's host would ignore it. A credential
+// minted before the session was placed says no, so it renews once before refusing.
+func (s *Session) requireRunAsUser(ctx context.Context) error {
+	return s.requireHostSupport(ctx, func() bool { return s.runAsUserSupported }, "run", errRunAsUserUnsupported)
+}
+
+// requireFileUser refuses a file call that names a user when the session's host would act on it as the session user.
+func (s *Session) requireFileUser(ctx context.Context, user string) error {
+	if user == "" {
+		return nil
+	}
+	return s.requireHostSupport(ctx, func() bool { return s.fileUserSupported }, "file", errFileUserUnsupported)
+}
+
+// requireHostSupport renews a credential minted before placement once before refusing; supported runs under dataPlaneMu.
+func (s *Session) requireHostSupport(ctx context.Context, supported func() bool, primitive, message string) error {
+	ok, closed := s.hostSupportState(supported)
+	if closed {
+		return errSessionHandleClosed
+	}
+	if ok {
+		return nil
+	}
+	if err := s.renewDataPlaneCredential(ctx); err != nil {
+		return err
+	}
+	ok, closed = s.hostSupportState(supported)
+	if closed {
+		return errSessionHandleClosed
+	}
+	if !ok {
+		return &CapabilityUnavailableError{Primitive: primitive, Message: message}
+	}
+	return nil
+}
+
+func (s *Session) hostSupportState(supported func() bool) (ok, closed bool) {
+	s.dataPlaneMu.RLock()
+	defer s.dataPlaneMu.RUnlock()
+	return supported(), s.dataPlaneClosed
 }
 
 func (s *Session) renewDataPlaneCredential(ctx context.Context) error {
@@ -1474,6 +1522,8 @@ func (s *Session) Exec(ctx context.Context, command string, opts ...ExecOption) 
 		Timeout:        cfg.timeout,
 		MaxOutputBytes: cfg.maxOutputBytes,
 		WithSecrets:    cfg.secrets,
+		User:           cfg.user,
+		Privileged:     cfg.privileged,
 	}).Stream(ctx)
 	var stream *Stream
 	if err == nil {
@@ -1546,6 +1596,8 @@ func (s *Session) Stream(ctx context.Context, command string, opts ...ExecOption
 		Timeout:        cfg.timeout,
 		MaxOutputBytes: cfg.maxOutputBytes,
 		WithSecrets:    cfg.secrets,
+		User:           cfg.user,
+		Privileged:     cfg.privileged,
 	}).Stream(ctx)
 	if err != nil {
 		return nil, err
@@ -1770,14 +1822,19 @@ func (s *Session) Extend(ctx context.Context, additional time.Duration) error {
 }
 
 // WriteFile writes content into a file inside the session; content above 32 MiB goes over WriteFileStream.
-func (s *Session) WriteFile(ctx context.Context, path string, data []byte) error {
+func (s *Session) WriteFile(ctx context.Context, path string, data []byte, opts ...FileOption) error {
+	user := newFileConfig(opts).user
+	if err := s.requireFileUser(ctx, user); err != nil {
+		return err
+	}
 	if len(data) > maxUnaryFileBytes {
-		mode, parallel, err := s.largeWriteTarget(ctx, path)
+		mode, parallel, err := s.largeWriteTarget(ctx, path, user)
 		if err != nil {
 			return err
 		}
 		// Only a server that advertises parts may get them: an older one writes each part as the whole file.
-		if parallel && !s.parallelWritesUnavailable.Load() {
+		// Parallel parts do not carry a user yet, so a named user streams the file in one piece.
+		if parallel && !s.parallelWritesUnavailable.Load() && user == "" {
 			outcome, err := s.writeFileParallel(ctx, path, data, mode)
 			if err != nil {
 				return err
@@ -1791,7 +1848,7 @@ func (s *Session) WriteFile(ctx context.Context, path string, data []byte) error
 		}
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		w, err := s.WriteStream(ctx, path, WriteStreamOptions{Mode: mode, Truncate: true})
+		w, err := s.WriteStream(ctx, path, WriteStreamOptions{Mode: mode, Truncate: true, User: user})
 		if err != nil {
 			return err
 		}
@@ -1810,6 +1867,7 @@ func (s *Session) WriteFile(ctx context.Context, path string, data []byte) error
 		SessionId: s.ID,
 		Path:      path,
 		Content:   data,
+		User:      user,
 	}}))
 	if err != nil {
 		return mapWriteError(err)
@@ -1821,7 +1879,11 @@ func (s *Session) WriteFile(ctx context.Context, path string, data []byte) error
 }
 
 // ReadFile reads file content from inside the session; files above 32 MiB are read over ReadFileStream.
-func (s *Session) ReadFile(ctx context.Context, path string) ([]byte, error) {
+func (s *Session) ReadFile(ctx context.Context, path string, opts ...FileOption) ([]byte, error) {
+	user := newFileConfig(opts).user
+	if err := s.requireFileUser(ctx, user); err != nil {
+		return nil, err
+	}
 	dp, err := s.dataPlane(ctx)
 	if err != nil {
 		return nil, err
@@ -1829,6 +1891,7 @@ func (s *Session) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	resp, err := dp.ReadFile(ctx, connect.NewRequest(&sandboxv1.SandboxSessionDataPlaneServiceReadFileRequest{Request: &sandboxv1.ReadFileRequest{
 		SessionId: s.ID,
 		Path:      path,
+		User:      user,
 	}}))
 	if err != nil {
 		mapped := mapError(err)
@@ -1836,12 +1899,12 @@ func (s *Session) ReadFile(ctx context.Context, path string) ([]byte, error) {
 		if !errors.As(mapped, &tooLarge) {
 			return nil, mapped
 		}
-		if size := tooLarge.SizeBytes; size > 0 && size <= parallelReadMaxBytes {
+		if size := tooLarge.SizeBytes; size > 0 && size <= parallelReadMaxBytes && user == "" {
 			if data, ok, err := s.readFileParallel(ctx, path, size); err != nil || ok {
 				return data, err
 			}
 		}
-		r, streamErr := s.ReadFileStream(ctx, path)
+		r, streamErr := s.ReadFileStream(ctx, path, opts...)
 		if streamErr != nil {
 			return nil, streamErr
 		}

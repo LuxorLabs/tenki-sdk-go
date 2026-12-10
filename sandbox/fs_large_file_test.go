@@ -482,7 +482,7 @@ func Test_Session_largeWriteTarget(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mode, parallel, err := newLargeFileSession(t, tc.dp).largeWriteTarget(t.Context(), "/home/tenki/big")
+			mode, parallel, err := newLargeFileSession(t, tc.dp).largeWriteTarget(t.Context(), "/home/tenki/big", "")
 			if gotErr := fmt.Sprint(err); (tc.wantErr == "") != (err == nil) || !strings.Contains(gotErr, tc.wantErr) {
 				t.Fatalf("largeWriteTarget error = %v, want %q", err, tc.wantErr)
 			}

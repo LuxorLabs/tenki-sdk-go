@@ -28,6 +28,8 @@ type FileInfo struct {
 
 type ListOptions struct {
 	IncludeHidden bool
+	// User is the guest account the call acts as, such as "root"; empty uses the session's default user.
+	User string
 }
 
 type WriteStreamOptions struct {
@@ -36,13 +38,19 @@ type WriteStreamOptions struct {
 	Sync     bool
 	// Privileged writes outside the workdir as root; setuid, setgid and sticky bits are never applied.
 	Privileged bool
+	// User is the guest account the write acts as, such as "root"; empty uses the session's default user.
+	User string
 }
 
-func (s *Session) ReadFileStream(ctx context.Context, path string) (io.ReadCloser, error) {
-	return s.ReadStream(ctx, path, 0, 0)
+func (s *Session) ReadFileStream(ctx context.Context, path string, opts ...FileOption) (io.ReadCloser, error) {
+	return s.ReadStream(ctx, path, 0, 0, opts...)
 }
 
-func (s *Session) ReadStream(ctx context.Context, path string, offset, length int64) (io.ReadCloser, error) {
+func (s *Session) ReadStream(ctx context.Context, path string, offset, length int64, opts ...FileOption) (io.ReadCloser, error) {
+	fileCfg := newFileConfig(opts)
+	if err := s.requireFileUser(ctx, fileCfg.user); err != nil {
+		return nil, err
+	}
 	dp, err := s.dataPlane(ctx)
 	if err != nil {
 		return nil, err
@@ -52,6 +60,7 @@ func (s *Session) ReadStream(ctx context.Context, path string, offset, length in
 		Path:      path,
 		Offset:    offset,
 		Length:    length,
+		User:      fileCfg.user,
 	}}))
 	if err != nil {
 		return nil, mapError(err)
@@ -87,10 +96,10 @@ func (s *Session) ReadStream(ctx context.Context, path string, offset, length in
 // WriteFileStream needs no TS-style early-abort/buffering guard: Write sends
 // synchronously, so an early server reject stops io.Copy at the next Send and
 // surfaces the server's error.
-func (s *Session) WriteFileStream(ctx context.Context, path string, r io.Reader) error {
+func (s *Session) WriteFileStream(ctx context.Context, path string, r io.Reader, opts ...FileOption) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	w, err := s.WriteStream(ctx, path, WriteStreamOptions{Truncate: true})
+	w, err := s.WriteStream(ctx, path, WriteStreamOptions{Truncate: true, User: newFileConfig(opts).user})
 	if err != nil {
 		return err
 	}
@@ -111,6 +120,9 @@ func (s *Session) WriteStream(ctx context.Context, path string, opts ...WriteStr
 		}
 	}
 
+	if err := s.requireFileUser(ctx, cfg.User); err != nil {
+		return nil, err
+	}
 	dp, err := s.dataPlane(ctx)
 	if err != nil {
 		return nil, err
@@ -136,6 +148,7 @@ func (s *Session) openWriteStream(
 		Truncate:   cfg.Truncate,
 		Sync:       cfg.Sync,
 		Privileged: cfg.Privileged,
+		User:       cfg.User,
 	}
 	if part != nil {
 		start.UploadId, start.Offset, start.TotalSize = part.uploadID, part.offset, part.totalSize
@@ -258,7 +271,10 @@ func newUploadID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-func (s *Session) Stat(ctx context.Context, path string) (*FileInfo, error) {
+func (s *Session) Stat(ctx context.Context, path string, opts ...FileOption) (*FileInfo, error) {
+	if err := s.requireFileUser(ctx, newFileConfig(opts).user); err != nil {
+		return nil, err
+	}
 	dp, err := s.dataPlane(ctx)
 	if err != nil {
 		return nil, err
@@ -266,6 +282,7 @@ func (s *Session) Stat(ctx context.Context, path string) (*FileInfo, error) {
 	resp, err := dp.Stat(ctx, connect.NewRequest(&sandboxv1.SandboxSessionDataPlaneServiceStatRequest{Request: &sandboxv1.StatRequest{
 		SessionId: s.ID,
 		Path:      path,
+		User:      newFileConfig(opts).user,
 	}}))
 	if err != nil {
 		return nil, mapError(err)
@@ -292,7 +309,10 @@ func fileInfoFromStatResponse(path string, stat *sandboxv1.StatResponse) (*FileI
 	}, nil
 }
 
-func (s *Session) Mkdir(ctx context.Context, path string) error {
+func (s *Session) Mkdir(ctx context.Context, path string, opts ...FileOption) error {
+	if err := s.requireFileUser(ctx, newFileConfig(opts).user); err != nil {
+		return err
+	}
 	dp, err := s.dataPlane(ctx)
 	if err != nil {
 		return err
@@ -302,11 +322,15 @@ func (s *Session) Mkdir(ctx context.Context, path string) error {
 		Path:      path,
 		Mode:      0o755,
 		Recursive: true,
+		User:      newFileConfig(opts).user,
 	}}))
 	return mapError(err)
 }
 
-func (s *Session) Remove(ctx context.Context, path string) error {
+func (s *Session) Remove(ctx context.Context, path string, opts ...FileOption) error {
+	if err := s.requireFileUser(ctx, newFileConfig(opts).user); err != nil {
+		return err
+	}
 	dp, err := s.dataPlane(ctx)
 	if err != nil {
 		return err
@@ -315,6 +339,7 @@ func (s *Session) Remove(ctx context.Context, path string) error {
 		SessionId: s.ID,
 		Path:      path,
 		Recursive: true,
+		User:      newFileConfig(opts).user,
 	}}))
 	return mapError(err)
 }
@@ -324,6 +349,9 @@ func (s *Session) List(ctx context.Context, path string, opts ...ListOptions) ([
 	if len(opts) > 0 {
 		cfg = opts[0]
 	}
+	if err := s.requireFileUser(ctx, cfg.User); err != nil {
+		return nil, err
+	}
 	dp, err := s.dataPlane(ctx)
 	if err != nil {
 		return nil, err
@@ -332,6 +360,7 @@ func (s *Session) List(ctx context.Context, path string, opts ...ListOptions) ([
 		SessionId:     s.ID,
 		Path:          path,
 		IncludeHidden: cfg.IncludeHidden,
+		User:          cfg.User,
 	}}))
 	if err != nil {
 		return nil, mapError(err)
@@ -455,7 +484,7 @@ const writeStreamFrameBytes = 1 << 20
 
 // largeWriteTarget returns the mode a large write keeps, an existing file's permission bits as unary WriteFile does,
 // and whether the server accepts parallel write parts.
-func (s *Session) largeWriteTarget(ctx context.Context, path string) (mode uint32, parallel bool, err error) {
+func (s *Session) largeWriteTarget(ctx context.Context, path, user string) (mode uint32, parallel bool, err error) {
 	dp, err := s.dataPlane(ctx)
 	if err != nil {
 		return 0, false, err
@@ -463,6 +492,7 @@ func (s *Session) largeWriteTarget(ctx context.Context, path string) (mode uint3
 	resp, err := dp.Stat(ctx, connect.NewRequest(&sandboxv1.SandboxSessionDataPlaneServiceStatRequest{Request: &sandboxv1.StatRequest{
 		SessionId: s.ID,
 		Path:      path,
+		User:      user,
 	}}))
 	if err != nil {
 		return 0, false, mapError(err)
