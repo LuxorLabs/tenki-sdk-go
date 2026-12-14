@@ -3,8 +3,6 @@ package sandbox
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -12,135 +10,13 @@ import (
 
 	"connectrpc.com/connect"
 	sandboxv1 "go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1"
-	"go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1/sandboxv1connect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
-
-type templateHandler struct {
-	sandboxv1connect.UnimplementedSandboxServiceHandler
-
-	createTemplateFn           func(*connect.Request[sandboxv1.CreateTemplateRequest]) (*connect.Response[sandboxv1.CreateTemplateResponse], error)
-	getTemplateFn              func(*connect.Request[sandboxv1.GetTemplateRequest]) (*connect.Response[sandboxv1.GetTemplateResponse], error)
-	listTemplatesFn            func(*connect.Request[sandboxv1.ListTemplatesRequest]) (*connect.Response[sandboxv1.ListTemplatesResponse], error)
-	updateTemplateFn           func(*connect.Request[sandboxv1.UpdateTemplateRequest]) (*connect.Response[sandboxv1.UpdateTemplateResponse], error)
-	deleteTemplateFn           func(*connect.Request[sandboxv1.DeleteTemplateRequest]) (*connect.Response[sandboxv1.DeleteTemplateResponse], error)
-	buildTemplateFn            func(*connect.Request[sandboxv1.BuildTemplateRequest]) (*connect.Response[sandboxv1.BuildTemplateResponse], error)
-	getTemplateBuildFn         func(*connect.Request[sandboxv1.GetTemplateBuildRequest]) (*connect.Response[sandboxv1.GetTemplateBuildResponse], error)
-	listActiveTemplateBuildsFn func(*connect.Request[sandboxv1.ListActiveTemplateBuildsRequest]) (*connect.Response[sandboxv1.ListActiveTemplateBuildsResponse], error)
-	cancelTemplateBuildFn      func(*connect.Request[sandboxv1.CancelTemplateBuildRequest]) (*connect.Response[sandboxv1.CancelTemplateBuildResponse], error)
-	createSessionFn            func(*connect.Request[sandboxv1.CreateSessionRequest]) (*connect.Response[sandboxv1.CreateSessionResponse], error)
-	getRegistryImageFn         func(*connect.Request[sandboxv1.GetRegistryImageRequest]) (*connect.Response[sandboxv1.GetRegistryImageResponse], error)
-	resolveRegistryRefFn       func(*connect.Request[sandboxv1.ResolveRegistryRefRequest]) (*connect.Response[sandboxv1.ResolveRegistryRefResponse], error)
-}
-
-func (h *templateHandler) CreateTemplate(_ context.Context, req *connect.Request[sandboxv1.CreateTemplateRequest]) (*connect.Response[sandboxv1.CreateTemplateResponse], error) {
-	if h.createTemplateFn != nil {
-		return h.createTemplateFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *templateHandler) GetTemplate(_ context.Context, req *connect.Request[sandboxv1.GetTemplateRequest]) (*connect.Response[sandboxv1.GetTemplateResponse], error) {
-	if h.getTemplateFn != nil {
-		return h.getTemplateFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *templateHandler) ListTemplates(_ context.Context, req *connect.Request[sandboxv1.ListTemplatesRequest]) (*connect.Response[sandboxv1.ListTemplatesResponse], error) {
-	if h.listTemplatesFn != nil {
-		return h.listTemplatesFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *templateHandler) UpdateTemplate(_ context.Context, req *connect.Request[sandboxv1.UpdateTemplateRequest]) (*connect.Response[sandboxv1.UpdateTemplateResponse], error) {
-	if h.updateTemplateFn != nil {
-		return h.updateTemplateFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *templateHandler) DeleteTemplate(_ context.Context, req *connect.Request[sandboxv1.DeleteTemplateRequest]) (*connect.Response[sandboxv1.DeleteTemplateResponse], error) {
-	if h.deleteTemplateFn != nil {
-		return h.deleteTemplateFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *templateHandler) BuildTemplate(_ context.Context, req *connect.Request[sandboxv1.BuildTemplateRequest]) (*connect.Response[sandboxv1.BuildTemplateResponse], error) {
-	if h.buildTemplateFn != nil {
-		return h.buildTemplateFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *templateHandler) GetTemplateBuild(_ context.Context, req *connect.Request[sandboxv1.GetTemplateBuildRequest]) (*connect.Response[sandboxv1.GetTemplateBuildResponse], error) {
-	if h.getTemplateBuildFn != nil {
-		return h.getTemplateBuildFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *templateHandler) ListActiveTemplateBuilds(_ context.Context, req *connect.Request[sandboxv1.ListActiveTemplateBuildsRequest]) (*connect.Response[sandboxv1.ListActiveTemplateBuildsResponse], error) {
-	if h.listActiveTemplateBuildsFn != nil {
-		return h.listActiveTemplateBuildsFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *templateHandler) CancelTemplateBuild(_ context.Context, req *connect.Request[sandboxv1.CancelTemplateBuildRequest]) (*connect.Response[sandboxv1.CancelTemplateBuildResponse], error) {
-	if h.cancelTemplateBuildFn != nil {
-		return h.cancelTemplateBuildFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *templateHandler) CreateSession(_ context.Context, req *connect.Request[sandboxv1.CreateSessionRequest]) (*connect.Response[sandboxv1.CreateSessionResponse], error) {
-	if h.createSessionFn != nil {
-		return h.createSessionFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *templateHandler) GetRegistryImage(_ context.Context, req *connect.Request[sandboxv1.GetRegistryImageRequest]) (*connect.Response[sandboxv1.GetRegistryImageResponse], error) {
-	if h.getRegistryImageFn != nil {
-		return h.getRegistryImageFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *templateHandler) ResolveRegistryRef(_ context.Context, req *connect.Request[sandboxv1.ResolveRegistryRefRequest]) (*connect.Response[sandboxv1.ResolveRegistryRefResponse], error) {
-	if h.resolveRegistryRefFn != nil {
-		return h.resolveRegistryRefFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func newTemplateTestClient(t *testing.T, h *templateHandler) *Client {
-	t.Helper()
-
-	mux := http.NewServeMux()
-	path, svc := sandboxv1connect.NewSandboxServiceHandler(h)
-	mux.Handle(path, svc)
-
-	server := httptest.NewUnstartedServer(mux)
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	t.Cleanup(server.Close)
-
-	client, err := New(WithAuthToken("tk_test_api_key"), WithBaseURL(server.URL), WithHTTPClient(server.Client()))
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-	return client
-}
 
 func TestCreateTemplate(t *testing.T) {
 	t.Parallel()
 
-	h := &templateHandler{}
+	h := &controlHandler{}
 	h.createTemplateFn = func(req *connect.Request[sandboxv1.CreateTemplateRequest]) (*connect.Response[sandboxv1.CreateTemplateResponse], error) {
 		if req.Msg.GetWorkspaceId() != "" {
 			t.Fatalf("unexpected workspace_id: %q", req.Msg.GetWorkspaceId())
@@ -185,7 +61,7 @@ func TestCreateTemplate(t *testing.T) {
 		}), nil
 	}
 
-	client := newTemplateTestClient(t, h)
+	client := newControlTestClient(t, h)
 	template, err := client.CreateTemplate(context.Background(),
 		WithTemplateName("python"),
 		WithBaseImageID("sandbox"),
@@ -209,7 +85,7 @@ func TestCreateTemplate(t *testing.T) {
 func TestTemplateCRUDAndBuild(t *testing.T) {
 	t.Parallel()
 
-	h := &templateHandler{}
+	h := &controlHandler{}
 	h.getTemplateFn = func(req *connect.Request[sandboxv1.GetTemplateRequest]) (*connect.Response[sandboxv1.GetTemplateResponse], error) {
 		if req.Msg.GetTemplateId() != "tpl-001" {
 			t.Fatalf("unexpected template_id: %q", req.Msg.GetTemplateId())
@@ -283,7 +159,7 @@ func TestTemplateCRUDAndBuild(t *testing.T) {
 		}), nil
 	}
 
-	client := newTemplateTestClient(t, h)
+	client := newControlTestClient(t, h)
 
 	template, err := client.GetTemplate(context.Background(), "tpl-001")
 	if err != nil || template.Name != "alpha" {
@@ -362,7 +238,7 @@ func TestWaitForTemplateBuild(t *testing.T) {
 	t.Cleanup(func() { templateBuildPollInterval = orig })
 
 	state := sandboxv1.TemplateBuildState_TEMPLATE_BUILD_STATE_BUILDING
-	h := &templateHandler{}
+	h := &controlHandler{}
 	h.getTemplateBuildFn = func(_ *connect.Request[sandboxv1.GetTemplateBuildRequest]) (*connect.Response[sandboxv1.GetTemplateBuildResponse], error) {
 		resp := &sandboxv1.GetTemplateBuildResponse{
 			Build: &sandboxv1.TemplateBuild{
@@ -377,7 +253,7 @@ func TestWaitForTemplateBuild(t *testing.T) {
 		return connect.NewResponse(resp), nil
 	}
 
-	client := newTemplateTestClient(t, h)
+	client := newControlTestClient(t, h)
 	build, err := client.WaitForTemplateBuild(context.Background(), "build-001")
 	if err != nil {
 		t.Fatalf("WaitForTemplateBuild: %v", err)
@@ -390,7 +266,7 @@ func TestWaitForTemplateBuild(t *testing.T) {
 func TestWaitForTemplateBuildFailed(t *testing.T) {
 	t.Parallel()
 
-	h := &templateHandler{}
+	h := &controlHandler{}
 	h.getTemplateBuildFn = func(_ *connect.Request[sandboxv1.GetTemplateBuildRequest]) (*connect.Response[sandboxv1.GetTemplateBuildResponse], error) {
 		return connect.NewResponse(&sandboxv1.GetTemplateBuildResponse{
 			Build: &sandboxv1.TemplateBuild{
@@ -405,7 +281,7 @@ func TestWaitForTemplateBuildFailed(t *testing.T) {
 		}), nil
 	}
 
-	client := newTemplateTestClient(t, h)
+	client := newControlTestClient(t, h)
 	build, err := client.WaitForTemplateBuild(context.Background(), "build-001")
 	if !errors.Is(err, ErrTemplateBuildFailed) {
 		t.Fatalf("expected ErrTemplateBuildFailed, got %v", err)
@@ -427,7 +303,7 @@ func TestWaitForTemplateBuildWithEventsPreservesOrderAndDeduplicates(t *testing.
 		Timestamp: timestamppb.Now(), Phase: "build", Stream: sandboxv1.TemplateBuildLogStream_TEMPLATE_BUILD_LOG_STREAM_STDOUT, Data: "ok\n",
 	}}}
 	calls := 0
-	h := &templateHandler{}
+	h := &controlHandler{}
 	h.getTemplateBuildFn = func(_ *connect.Request[sandboxv1.GetTemplateBuildRequest]) (*connect.Response[sandboxv1.GetTemplateBuildResponse], error) {
 		calls++
 		state := sandboxv1.TemplateBuildState_TEMPLATE_BUILD_STATE_BUILDING
@@ -442,7 +318,7 @@ func TestWaitForTemplateBuildWithEventsPreservesOrderAndDeduplicates(t *testing.
 	}
 
 	var observed []string
-	client := newTemplateTestClient(t, h)
+	client := newControlTestClient(t, h)
 	_, err := client.WaitForTemplateBuildWithEvents(context.Background(), "build-001", func(event TemplateBuildEvent) error {
 		if event.Progress != nil {
 			observed = append(observed, event.Progress.State)
@@ -462,7 +338,7 @@ func TestWaitForTemplateBuildWithEventsPreservesOrderAndDeduplicates(t *testing.
 func TestCreateWithImageOption(t *testing.T) {
 	t.Parallel()
 
-	h := &templateHandler{}
+	h := &controlHandler{}
 	h.createSessionFn = func(req *connect.Request[sandboxv1.CreateSessionRequest]) (*connect.Response[sandboxv1.CreateSessionResponse], error) {
 		if req.Msg.GetRegistryRef() != "pub/template:prod" {
 			t.Fatalf("unexpected registry_ref: %q", req.Msg.GetRegistryRef())
@@ -486,7 +362,7 @@ func TestCreateWithImageOption(t *testing.T) {
 		}), nil
 	}
 
-	client := newTemplateTestClient(t, h)
+	client := newControlTestClient(t, h)
 	session, err := client.Create(context.Background(), WithWorkspaceID("ws-1"), WithImage("pub/template:prod"))
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -500,7 +376,7 @@ func TestCreateFromTemplateSpec(t *testing.T) {
 	t.Parallel()
 
 	templateID := "8d995c1c-8e24-4b3a-a8ab-a00316357385"
-	h := &templateHandler{}
+	h := &controlHandler{}
 	h.createSessionFn = func(req *connect.Request[sandboxv1.CreateSessionRequest]) (*connect.Response[sandboxv1.CreateSessionResponse], error) {
 		if req.Msg.GetTemplateSpecId() != templateID {
 			t.Fatalf("unexpected template_spec_id: %q", req.Msg.GetTemplateSpecId())
@@ -520,7 +396,7 @@ func TestCreateFromTemplateSpec(t *testing.T) {
 		}}), nil
 	}
 
-	client := newTemplateTestClient(t, h)
+	client := newControlTestClient(t, h)
 	_, err := client.Create(context.Background(),
 		WithWorkspaceID("ws-1"),
 		FromTemplateSpec(&Template{ID: templateID}),
@@ -535,7 +411,7 @@ func TestCreateFromTemplateSpec(t *testing.T) {
 func TestCreateRejectsConflictingTemplateSpecSource(t *testing.T) {
 	t.Parallel()
 
-	client := newTemplateTestClient(t, &templateHandler{})
+	client := newControlTestClient(t, &controlHandler{})
 	_, err := client.Create(context.Background(),
 		WithWorkspaceID("ws-1"),
 		WithImage("acme/app:latest"),
@@ -563,7 +439,7 @@ func TestTemplateSpecCreateUsesLongDefaultWaitTimeout(t *testing.T) {
 func TestCreateWithSnapshotOmitsDefaultResourceOverrides(t *testing.T) {
 	t.Parallel()
 
-	h := &templateHandler{}
+	h := &controlHandler{}
 	h.createSessionFn = func(req *connect.Request[sandboxv1.CreateSessionRequest]) (*connect.Response[sandboxv1.CreateSessionResponse], error) {
 		if req.Msg.GetSnapshotId() != "snap-001" {
 			t.Fatalf("unexpected snapshot_id: %q", req.Msg.GetSnapshotId())
@@ -587,7 +463,7 @@ func TestCreateWithSnapshotOmitsDefaultResourceOverrides(t *testing.T) {
 		}), nil
 	}
 
-	client := newTemplateTestClient(t, h)
+	client := newControlTestClient(t, h)
 	session, err := client.Create(context.Background(), WithWorkspaceID("ws-1"), WithSnapshot("snap-001"))
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -600,7 +476,7 @@ func TestCreateWithSnapshotOmitsDefaultResourceOverrides(t *testing.T) {
 func TestCreateWithImageExplicitResources(t *testing.T) {
 	t.Parallel()
 
-	h := &templateHandler{}
+	h := &controlHandler{}
 	h.createSessionFn = func(req *connect.Request[sandboxv1.CreateSessionRequest]) (*connect.Response[sandboxv1.CreateSessionResponse], error) {
 		if req.Msg.CpuCores == nil || *req.Msg.CpuCores != 4 {
 			t.Fatalf("expected cpu_cores override 4, got %v", req.Msg.CpuCores)
@@ -618,7 +494,7 @@ func TestCreateWithImageExplicitResources(t *testing.T) {
 		}), nil
 	}
 
-	client := newTemplateTestClient(t, h)
+	client := newControlTestClient(t, h)
 	session, err := client.Create(
 		context.Background(),
 		WithWorkspaceID("ws-1"),
@@ -638,7 +514,7 @@ func TestRegistryLookupsSendWorkspaceID(t *testing.T) {
 	t.Parallel()
 
 	workspaceID := "01900000-0000-7000-8000-0000000000aa"
-	h := &templateHandler{}
+	h := &controlHandler{}
 	h.getRegistryImageFn = func(req *connect.Request[sandboxv1.GetRegistryImageRequest]) (*connect.Response[sandboxv1.GetRegistryImageResponse], error) {
 		if req.Msg.GetRef() != "base:prod" || req.Msg.GetWorkspaceId() != workspaceID {
 			t.Fatalf("unexpected get request: %v", req.Msg)
@@ -668,7 +544,7 @@ func TestRegistryLookupsSendWorkspaceID(t *testing.T) {
 		}}), nil
 	}
 
-	client := newTemplateTestClient(t, h)
+	client := newControlTestClient(t, h)
 	option := WithRegistryLookupWorkspaceID(workspaceID)
 	if _, err := client.GetRegistryImage(context.Background(), "base:prod", option); err != nil {
 		t.Fatalf("GetRegistryImage: %v", err)
@@ -680,4 +556,67 @@ func TestRegistryLookupsSendWorkspaceID(t *testing.T) {
 
 func stringPtr(s string) *string {
 	return &s
+}
+
+func TestTemplateSpecUser(t *testing.T) {
+	spec := NewTemplateSpec().
+		Run("useradd -m -u 1002 user", RunStepOptions{User: "root"}).
+		RunArgs([]string{"make"}).
+		User("user")
+	if err := spec.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	got := mustSpecProto(t, spec)
+	if got.User != "user" {
+		t.Fatalf("user = %q", got.User)
+	}
+	if got.Steps[0].GetRun().GetUser() != "root" || got.Steps[1].GetRun().GetUser() != "" {
+		t.Fatalf("step users = %q, %q", got.Steps[0].GetRun().GetUser(), got.Steps[1].GetRun().GetUser())
+	}
+
+	parsed := specFromAuthoredJSON(t, `{"specVersion":"luxor.template.v1","base":{"image":"sandbox"},"user":"1000",`+
+		`"steps":[{"run":{"command":"id","user":"root"}}]}`)
+	if parsed.User != "1000" || parsed.Steps[0].GetRun().GetUser() != "root" {
+		t.Fatalf("parsed users = %q, %q", parsed.User, parsed.Steps[0].GetRun().GetUser())
+	}
+	if NewTemplateSpec().toProto().User != "" {
+		t.Fatal("a spec without User keeps the image's account")
+	}
+}
+
+func TestTemplateSpecUserValidation(t *testing.T) {
+	spec := NewTemplateSpec().
+		Run("id", RunStepOptions{User: "user"}).
+		User("Bad User")
+	var validationErr *TemplateSpecValidationError
+	if err := spec.Validate(); !errors.As(err, &validationErr) {
+		t.Fatalf("expected validation error, got %v", err)
+	}
+	want := map[string]bool{"user": false, "steps[0].run.user": false}
+	for _, violation := range validationErr.Violations {
+		if _, ok := want[violation.Field]; ok {
+			want[violation.Field] = true
+		}
+	}
+	for field, found := range want {
+		if !found {
+			t.Fatalf("missing violation for %q in %v", field, validationErr.Violations)
+		}
+	}
+	for _, user := range []string{"user", "_svc", "1000", "a-b_c"} {
+		if err := NewTemplateSpec().User(user).Validate(); err != nil {
+			t.Fatalf("User(%q): %v", user, err)
+		}
+	}
+	if err := NewTemplateSpec().User("x23456789012345678901234567890123").Validate(); err == nil {
+		t.Fatal("a 33-character user must be refused")
+	}
+	for _, user := range []string{" ", " user ", "007", "2147483648"} {
+		if err := NewTemplateSpec().User(user).Validate(); err == nil {
+			t.Fatalf("User(%q) must be refused", user)
+		}
+	}
+	if err := NewTemplateSpec().User("2147483647").Validate(); err != nil {
+		t.Fatalf("the largest uid is valid: %v", err)
+	}
 }

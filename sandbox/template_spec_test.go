@@ -1,17 +1,24 @@
 package sandbox
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	sandboxv1 "go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1"
+	"go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1/sandboxv1connect"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"pgregory.net/rapid"
 )
 
 func mustSpecProto(t *testing.T, spec TemplateSpec) *sandboxv1.TemplateBuildSpec {
@@ -34,6 +41,16 @@ func specFromAuthoredJSON(t *testing.T, authored string) *sandboxv1.TemplateBuil
 		t.Fatalf("unmarshal authored JSON: %v", err)
 	}
 	return spec.toProto()
+}
+
+func TestTemplateSpecDefaultBase(t *testing.T) {
+	got := mustSpecProto(t, NewTemplateSpec())
+	if got.SpecVersion != "tenki.template.v1" {
+		t.Fatalf("spec version = %q", got.SpecVersion)
+	}
+	if got.Base.GetImage() != "sandbox" {
+		t.Fatalf("default base image = %q", got.Base.GetImage())
+	}
 }
 
 // The canonical filesystem example from the template build spec. The builder
@@ -177,6 +194,20 @@ func TestTemplateSpecProcessComposeRuntime(t *testing.T) {
 	}
 	if err := spec.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)
+	}
+}
+
+func TestTemplateSpecBaseSelectors(t *testing.T) {
+	if got := mustSpecProto(t, NewTemplateSpec().FromImage("sandbox-v2")); got.Base.GetImage() != "sandbox-v2" {
+		t.Fatalf("image base = %q", got.Base.GetImage())
+	}
+	templateID := "01900000-0000-7000-8000-000000000001"
+	if got := mustSpecProto(t, NewTemplateSpec().FromTemplate(templateID)); got.Base.GetTemplateId() != templateID {
+		t.Fatalf("template base = %q", got.Base.GetTemplateId())
+	}
+	snapshotID := "01900000-0000-7000-8000-000000000002"
+	if got := mustSpecProto(t, NewTemplateSpec().FromSnapshot(snapshotID)); got.Base.GetSnapshotId() != snapshotID {
+		t.Fatalf("snapshot base = %q", got.Base.GetSnapshotId())
 	}
 }
 
@@ -699,5 +730,184 @@ func TestTemplateSpecJSONUsesCanonicalNames(t *testing.T) {
 	}
 	if _, ok := doc["base"].(map[string]any); !ok {
 		t.Fatalf("base = %v", doc["base"])
+	}
+}
+
+func Test_TemplateSpec_Validate(t *testing.T) {
+	vectors := loadParityVectors(t)
+	for _, tt := range vectors.StepNames {
+		err := NewTemplateSpec().Run("true", RunStepOptions{Name: strings.Repeat("🌍", tt.Count)}).Validate()
+		if (err == nil) != tt.Valid {
+			t.Errorf("step name with %d code points: %v", tt.Count, err)
+		}
+	}
+	for _, tt := range vectors.Commands {
+		err := NewTemplateSpec().Run(strings.Repeat("🌍", tt.Count)).Validate()
+		if (err == nil) != tt.Valid {
+			t.Errorf("%d code points: %v", tt.Count, err)
+		}
+	}
+}
+
+func Test_TemplateSpec_ToJSON_Properties(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		base := NewTemplateSpec()
+		before, err := base.ToJSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		spec := base.Run("echo " + rapid.String().Draw(t, "command"))
+		if err := spec.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := spec.ToJSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		restored, err := TemplateSpecFromJSON(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !proto.Equal(spec.toProto(), restored.toProto()) {
+			t.Fatalf("round trip changed %s", raw)
+		}
+		after, err := base.ToJSON()
+		if err != nil || !bytes.Equal(before, after) {
+			t.Fatalf("base changed: %s, %v", after, err)
+		}
+		if err := base.Run("").Validate(); err == nil {
+			t.Fatal("blank command accepted")
+		}
+	})
+}
+
+func Fuzz_normalizeTemplateSpecJSON(f *testing.F) {
+	f.Add([]byte(`{"base":{"image":"sandbox"}}`))
+	f.Add([]byte(`{"runtime":{"runAt":"boot"}}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		for _, authored := range []bool{false, true} {
+			raw, err := normalizeTemplateSpecJSON(data, authored)
+			if err != nil {
+				continue
+			}
+			again, err := normalizeTemplateSpecJSON(raw, authored)
+			if err != nil || !json.Valid(raw) || !bytes.Equal(raw, again) {
+				t.Fatalf("unstable JSON: %q %v", raw, err)
+			}
+		}
+	})
+}
+
+func TestTemplateSpecAcceptsBothSpecVersions(t *testing.T) {
+	t.Parallel()
+
+	for _, version := range []string{TemplateSpecVersion, TemplateSpecVersionLuxor} {
+		spec, err := TemplateSpecFromJSON([]byte(`{"specVersion":"` + version + `","base":{"image":"sandbox"}}`))
+		if err != nil {
+			t.Fatalf("import %s: %v", version, err)
+		}
+		if err := spec.Validate(); err != nil {
+			t.Fatalf("validate %s: %v", version, err)
+		}
+	}
+	if got := NewTemplateSpec().protoSpec().SpecVersion; got != TemplateSpecVersion {
+		t.Fatalf("builder emits %q, want %q", got, TemplateSpecVersion)
+	}
+}
+
+func TestTemplateSpecRejectsUnknownSpecVersion(t *testing.T) {
+	t.Parallel()
+
+	spec, err := TemplateSpecFromJSON([]byte(`{"specVersion":"acme.template.v9","base":{"image":"sandbox"}}`))
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	var validationErr *TemplateSpecValidationError
+	if !errors.As(spec.Validate(), &validationErr) {
+		t.Fatalf("expected TemplateSpecValidationError")
+	}
+	if len(validationErr.Violations) != 1 || validationErr.Violations[0].Field != "specVersion" ||
+		validationErr.Violations[0].Rule != "in" {
+		t.Fatalf("violations = %#v", validationErr.Violations)
+	}
+}
+
+type templateWarningHandler struct {
+	sandboxv1connect.UnimplementedSandboxServiceHandler
+}
+
+var deprecatedSpecVersionWarning = []*sandboxv1.TemplateWarning{{
+	Code:    sandboxv1.TemplateWarningCode_TEMPLATE_WARNING_CODE_SPEC_VERSION_DEPRECATED,
+	Message: "specVersion is deprecated",
+}}
+
+func (templateWarningHandler) CreateTemplate(
+	context.Context, *connect.Request[sandboxv1.CreateTemplateRequest],
+) (*connect.Response[sandboxv1.CreateTemplateResponse], error) {
+	return connect.NewResponse(&sandboxv1.CreateTemplateResponse{
+		Template: &sandboxv1.Template{Id: "template-1"}, Warnings: deprecatedSpecVersionWarning,
+	}), nil
+}
+
+func (templateWarningHandler) UpdateTemplate(
+	context.Context, *connect.Request[sandboxv1.UpdateTemplateRequest],
+) (*connect.Response[sandboxv1.UpdateTemplateResponse], error) {
+	return connect.NewResponse(&sandboxv1.UpdateTemplateResponse{
+		Template: &sandboxv1.Template{Id: "template-1"}, Warnings: deprecatedSpecVersionWarning,
+	}), nil
+}
+
+func (templateWarningHandler) BuildTemplate(
+	context.Context, *connect.Request[sandboxv1.BuildTemplateRequest],
+) (*connect.Response[sandboxv1.BuildTemplateResponse], error) {
+	return connect.NewResponse(&sandboxv1.BuildTemplateResponse{
+		Build: &sandboxv1.TemplateBuild{Id: "build-1", TemplateId: "template-1"}, Warnings: deprecatedSpecVersionWarning,
+	}), nil
+}
+
+func TestTemplateCallsRetainAndEmitWarnings(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	mux.Handle(sandboxv1connect.NewSandboxServiceHandler(templateWarningHandler{}))
+	server := httptest.NewUnstartedServer(mux)
+	server.Config.Protocols = new(http.Protocols)
+	server.Config.Protocols.SetHTTP1(true)
+	server.Config.Protocols.SetUnencryptedHTTP2(true)
+	server.Start()
+	t.Cleanup(server.Close)
+	var emitted []SandboxWarning
+	client, err := New(WithAuthToken("tk_test"), WithBaseURL(server.URL), WithWarningHandler(func(warning SandboxWarning) {
+		emitted = append(emitted, warning)
+	}))
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	ctx := context.Background()
+	spec := NewTemplateSpec()
+
+	created, err := client.CreateTemplate(ctx, WithTemplateName("app"), WithTemplateSpec(spec))
+	if err != nil {
+		t.Fatalf("CreateTemplate: %v", err)
+	}
+	updated, err := client.UpdateTemplate(ctx, created, WithTemplateSpec(spec))
+	if err != nil {
+		t.Fatalf("UpdateTemplate: %v", err)
+	}
+	build, err := client.BuildTemplate(ctx, created)
+	if err != nil {
+		t.Fatalf("BuildTemplate: %v", err)
+	}
+
+	for name, warnings := range map[string][]SandboxWarning{
+		"create": created.Warnings, "update": updated.Warnings, "build": build.Warnings,
+	} {
+		if len(warnings) != 1 || warnings[0].Code != SandboxWarningCodeSpecVersionDeprecated {
+			t.Fatalf("%s warnings = %#v", name, warnings)
+		}
+	}
+	if len(emitted) != 3 {
+		t.Fatalf("emitted %d warnings, want 3", len(emitted))
 	}
 }

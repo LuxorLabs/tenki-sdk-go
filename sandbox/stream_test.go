@@ -18,27 +18,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-type streamTestHandler struct {
-	sandboxv1connect.UnimplementedSandboxServiceHandler
-
-	pauseSessionFn  func(*connect.Request[sandboxv1.PauseSessionRequest]) (*connect.Response[sandboxv1.PauseSessionResponse], error)
-	resumeSessionFn func(*connect.Request[sandboxv1.ResumeSessionRequest]) (*connect.Response[sandboxv1.ResumeSessionResponse], error)
-}
-
-func (h *streamTestHandler) PauseSession(_ context.Context, req *connect.Request[sandboxv1.PauseSessionRequest]) (*connect.Response[sandboxv1.PauseSessionResponse], error) {
-	if h.pauseSessionFn != nil {
-		return h.pauseSessionFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *streamTestHandler) ResumeSession(_ context.Context, req *connect.Request[sandboxv1.ResumeSessionRequest]) (*connect.Response[sandboxv1.ResumeSessionResponse], error) {
-	if h.resumeSessionFn != nil {
-		return h.resumeSessionFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
 type dataPlaneRunTestHandler struct {
 	sandboxv1connect.UnimplementedSandboxSessionDataPlaneServiceHandler
 	t *testing.T
@@ -168,26 +147,6 @@ func runRequestPayloadKind(req *sandboxv1.RunRequest) string {
 	}
 }
 
-func newStreamTestClient(t *testing.T, h *streamTestHandler) *Client {
-	t.Helper()
-
-	mux := http.NewServeMux()
-	path, svc := sandboxv1connect.NewSandboxServiceHandler(h)
-	mux.Handle(path, svc)
-
-	server := httptest.NewUnstartedServer(mux)
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	t.Cleanup(server.Close)
-
-	client, err := New(WithAuthToken("tk_test_api_key"), WithBaseURL(server.URL), WithHTTPClient(server.Client()))
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-	return client
-}
-
 func newDataPlaneRunTestServer(t *testing.T) (*dataPlaneRunTestHandler, string) {
 	t.Helper()
 
@@ -213,7 +172,7 @@ func TestSessionStreamUsesDataPlaneRun(t *testing.T) {
 	t.Parallel()
 
 	runHandler, endpoint := newDataPlaneRunTestServer(t)
-	client := newStreamTestClient(t, &streamTestHandler{})
+	client := newControlTestClient(t, &controlHandler{})
 	stream, err := newStreamTestSession(client, endpoint).Stream(
 		context.Background(),
 		"echo",
@@ -277,7 +236,7 @@ func TestSessionExecAggregatesDataPlaneRunOutput(t *testing.T) {
 	t.Parallel()
 
 	_, endpoint := newDataPlaneRunTestServer(t)
-	client := newStreamTestClient(t, &streamTestHandler{})
+	client := newControlTestClient(t, &controlHandler{})
 	var callbackOutputs []Output
 	result, err := newStreamTestSession(client, endpoint).Exec(context.Background(), "echo", WithOnOutput(func(output Output) {
 		callbackOutputs = append(callbackOutputs, output)
@@ -297,7 +256,7 @@ func TestSessionExecPassesCwd(t *testing.T) {
 	t.Parallel()
 
 	runHandler, endpoint := newDataPlaneRunTestServer(t)
-	client := newStreamTestClient(t, &streamTestHandler{})
+	client := newControlTestClient(t, &controlHandler{})
 
 	if _, err := newStreamTestSession(client, endpoint).Exec(context.Background(), "pwd", WithDir("app")); err != nil {
 		t.Fatalf("Exec: %v", err)
@@ -312,7 +271,7 @@ func TestSessionStreamPassesAbsoluteCwd(t *testing.T) {
 	t.Parallel()
 
 	runHandler, endpoint := newDataPlaneRunTestServer(t)
-	client := newStreamTestClient(t, &streamTestHandler{})
+	client := newControlTestClient(t, &controlHandler{})
 
 	stream, err := newStreamTestSession(client, endpoint).Stream(context.Background(), "pwd", WithDir("/home/tenki/app"))
 	if err != nil {
@@ -331,7 +290,7 @@ func TestSessionCommandPassesCwd(t *testing.T) {
 	t.Parallel()
 
 	runHandler, endpoint := newDataPlaneRunTestServer(t)
-	client := newStreamTestClient(t, &streamTestHandler{})
+	client := newControlTestClient(t, &controlHandler{})
 
 	result, err := newStreamTestSession(client, endpoint).Command([]string{"pwd"}, RunOptions{Dir: "app"}).Exec(context.Background())
 	if err != nil {
@@ -353,7 +312,7 @@ func TestSessionExecMissingCwdMapsFileNotFound(t *testing.T) {
 	runHandler.runErrorsByCwd = map[string]error{
 		"missing": connect.NewError(connect.CodeNotFound, errors.New("cwd /home/tenki/missing: no such file or directory")),
 	}
-	client := newStreamTestClient(t, &streamTestHandler{})
+	client := newControlTestClient(t, &controlHandler{})
 
 	_, err := newStreamTestSession(client, endpoint).Exec(context.Background(), "pwd", WithDir("missing"))
 	if !errors.Is(err, ErrFileNotFound) {
@@ -371,7 +330,7 @@ func TestSessionExecTraversalCwdPassesThroughAndSurfacesError(t *testing.T) {
 	runHandler.runErrorsByCwd = map[string]error{
 		"../outside": connect.NewError(connect.CodeInvalidArgument, errors.New("cwd ../outside: invalid argument")),
 	}
-	client := newStreamTestClient(t, &streamTestHandler{})
+	client := newControlTestClient(t, &controlHandler{})
 
 	_, err := newStreamTestSession(client, endpoint).Exec(context.Background(), "pwd", WithDir("../outside"))
 	if err == nil || connect.CodeOf(err) != connect.CodeInvalidArgument {
@@ -387,7 +346,7 @@ func TestSessionExecClosesRunStdin(t *testing.T) {
 
 	runHandler, endpoint := newDataPlaneRunTestServer(t)
 	runHandler.requireStdinClose = true
-	client := newStreamTestClient(t, &streamTestHandler{})
+	client := newControlTestClient(t, &controlHandler{})
 
 	result, err := newStreamTestSession(client, endpoint).Exec(context.Background(), "cat")
 	if err != nil {
@@ -410,7 +369,7 @@ func TestSessionStreamClosesRunStdin(t *testing.T) {
 
 	runHandler, endpoint := newDataPlaneRunTestServer(t)
 	runHandler.requireStdinClose = true
-	client := newStreamTestClient(t, &streamTestHandler{})
+	client := newControlTestClient(t, &controlHandler{})
 
 	stream, err := newStreamTestSession(client, endpoint).Stream(context.Background(), "cat")
 	if err != nil {
@@ -435,7 +394,7 @@ func TestRunHandleSignalAfterStdinClose(t *testing.T) {
 	runHandler.requireStdinClose = true
 	runHandler.requireSignal = true
 	runHandler.stdinCloseSeen = make(chan struct{})
-	client := newStreamTestClient(t, &streamTestHandler{})
+	client := newControlTestClient(t, &controlHandler{})
 
 	proc, err := newStreamTestSession(client, endpoint).Command([]string{"cat"}).Stream(context.Background())
 	if err != nil {
@@ -483,7 +442,7 @@ func TestSessionStreamRejectsWithOnOutput(t *testing.T) {
 	t.Parallel()
 
 	_, endpoint := newDataPlaneRunTestServer(t)
-	client := newStreamTestClient(t, &streamTestHandler{})
+	client := newControlTestClient(t, &controlHandler{})
 	_, err := newStreamTestSession(client, endpoint).Stream(context.Background(), "echo", WithOnOutput(func(Output) {}))
 	if err == nil {
 		t.Fatal("expected error")
@@ -503,7 +462,7 @@ func firstRunStartCwd(t *testing.T, h *dataPlaneRunTestHandler) string {
 func TestSessionPauseResume(t *testing.T) {
 	t.Parallel()
 
-	h := &streamTestHandler{}
+	h := &controlHandler{}
 	pauseCalls := 0
 	h.pauseSessionFn = func(req *connect.Request[sandboxv1.PauseSessionRequest]) (*connect.Response[sandboxv1.PauseSessionResponse], error) {
 		if req.Msg.GetSessionId() != "session-1" {
@@ -539,7 +498,7 @@ func TestSessionPauseResume(t *testing.T) {
 		return connect.NewResponse(&sandboxv1.ResumeSessionResponse{Session: &sandboxv1.SandboxSession{Id: "session-1", State: state}}), nil
 	}
 
-	client := newStreamTestClient(t, h)
+	client := newControlTestClient(t, h)
 	_, endpoint := newDataPlaneRunTestServer(t)
 	session := newStreamTestSession(client, endpoint)
 	session.markCurrentDataPlaneVerified()
@@ -586,11 +545,11 @@ func TestSessionPauseResume(t *testing.T) {
 func TestSessionResumeReturnsErrResumeFailedWhenResumeDoesNotLand(t *testing.T) {
 	t.Parallel()
 
-	h := &streamTestHandler{}
+	h := &controlHandler{}
 	h.resumeSessionFn = func(*connect.Request[sandboxv1.ResumeSessionRequest]) (*connect.Response[sandboxv1.ResumeSessionResponse], error) {
 		return nil, connect.NewError(connect.CodeAborted, errors.New("resume failed, session is PAUSED: restore timed out"))
 	}
-	client := newStreamTestClient(t, h)
+	client := newControlTestClient(t, h)
 	_, endpoint := newDataPlaneRunTestServer(t)
 	session := newStreamTestSession(client, endpoint)
 
@@ -606,12 +565,12 @@ func TestSessionResumeReturnsErrResumeFailedWhenResumeDoesNotLand(t *testing.T) 
 func TestSessionResumeReturnsErrResumeWaitTimeoutAtDeadline(t *testing.T) {
 	t.Parallel()
 
-	h := &streamTestHandler{}
+	h := &controlHandler{}
 	h.resumeSessionFn = func(*connect.Request[sandboxv1.ResumeSessionRequest]) (*connect.Response[sandboxv1.ResumeSessionResponse], error) {
 		time.Sleep(time.Second)
 		return nil, connect.NewError(connect.CodeDeadlineExceeded, errors.New("context deadline exceeded"))
 	}
-	client := newStreamTestClient(t, h)
+	client := newControlTestClient(t, h)
 	_, endpoint := newDataPlaneRunTestServer(t)
 	session := newStreamTestSession(client, endpoint)
 

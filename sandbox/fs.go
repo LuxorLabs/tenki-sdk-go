@@ -188,7 +188,6 @@ func (s *Session) writeFileParallel(ctx context.Context, path string, data []byt
 	if err != nil {
 		return 0, err
 	}
-	partBytes := (size + int64(len(clients)) - 1) / int64(len(clients))
 	laneCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var (
@@ -199,8 +198,7 @@ func (s *Session) writeFileParallel(ctx context.Context, path string, data []byt
 		responses []*sandboxv1.WriteFileStreamResponse
 	)
 	for lane, dp := range clients {
-		offset := int64(lane) * partBytes
-		end := min(size, offset+partBytes)
+		offset, end := parallelRange(size, len(clients), lane)
 		if offset >= end {
 			continue
 		}
@@ -388,6 +386,12 @@ const (
 	parallelReadMaxBytes = 1 << 30
 )
 
+func parallelRange(size int64, lanes, lane int) (int64, int64) {
+	part := (size + int64(lanes) - 1) / int64(lanes)
+	offset := min(size, int64(lane)*part)
+	return offset, min(size, offset+part)
+}
+
 func parallelLaneCount(size int64) int {
 	return int(min(parallelLanes, max(1, (size+parallelMinPartBytes-1)/parallelMinPartBytes)))
 }
@@ -407,7 +411,6 @@ func (s *Session) readFileParallel(ctx context.Context, path string, size int64)
 	if err != nil {
 		return nil, false, err
 	}
-	part := (size + int64(len(clients)) - 1) / int64(len(clients))
 	buf := make([]byte, size)
 	parent := ctx
 	ctx, cancel := context.WithCancel(ctx)
@@ -421,8 +424,7 @@ func (s *Session) readFileParallel(ctx context.Context, path string, size int64)
 		cancel()
 	}
 	for lane, dp := range clients {
-		offset := int64(lane) * part
-		end := min(size, offset+part)
+		offset, end := parallelRange(size, len(clients), lane)
 		if offset >= end {
 			continue
 		}

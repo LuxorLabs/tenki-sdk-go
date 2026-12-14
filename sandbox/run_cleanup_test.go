@@ -53,7 +53,7 @@ func TestRunExitCancelsTheRPC(t *testing.T) {
 			defer server.Close()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			client := newStreamTestClient(t, &streamTestHandler{})
+			client := newControlTestClient(t, &controlHandler{})
 			session := newStreamTestSession(client, server.URL)
 			_, err := session.Command([]string{"true"}).Exec(ctx)
 			if (reason == "exit") != (err == nil) {

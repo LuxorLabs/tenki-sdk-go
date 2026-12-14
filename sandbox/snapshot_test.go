@@ -3,8 +3,6 @@ package sandbox
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,78 +10,12 @@ import (
 
 	"connectrpc.com/connect"
 	sandboxv1 "go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1"
-	"go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1/sandboxv1connect"
 )
-
-type snapshotHandler struct {
-	sandboxv1connect.UnimplementedSandboxServiceHandler
-
-	createSnapshotFn         func(*connect.Request[sandboxv1.CreateSnapshotRequest]) (*connect.Response[sandboxv1.CreateSnapshotResponse], error)
-	listSessionSnapshotsFn   func(*connect.Request[sandboxv1.ListSessionSnapshotsRequest]) (*connect.Response[sandboxv1.ListSessionSnapshotsResponse], error)
-	listDanglingSnapshotsFn  func(*connect.Request[sandboxv1.ListDanglingSnapshotsRequest]) (*connect.Response[sandboxv1.ListDanglingSnapshotsResponse], error)
-	listWorkspaceSnapshotsFn func(*connect.Request[sandboxv1.ListWorkspaceSnapshotsRequest]) (*connect.Response[sandboxv1.ListWorkspaceSnapshotsResponse], error)
-	getSnapshotFn            func(*connect.Request[sandboxv1.GetSnapshotRequest]) (*connect.Response[sandboxv1.GetSnapshotResponse], error)
-}
-
-func (h *snapshotHandler) GetSnapshot(_ context.Context, req *connect.Request[sandboxv1.GetSnapshotRequest]) (*connect.Response[sandboxv1.GetSnapshotResponse], error) {
-	if h.getSnapshotFn != nil {
-		return h.getSnapshotFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, nil)
-}
-
-func (h *snapshotHandler) CreateSnapshot(_ context.Context, req *connect.Request[sandboxv1.CreateSnapshotRequest]) (*connect.Response[sandboxv1.CreateSnapshotResponse], error) {
-	if h.createSnapshotFn != nil {
-		return h.createSnapshotFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *snapshotHandler) ListSessionSnapshots(_ context.Context, req *connect.Request[sandboxv1.ListSessionSnapshotsRequest]) (*connect.Response[sandboxv1.ListSessionSnapshotsResponse], error) {
-	if h.listSessionSnapshotsFn != nil {
-		return h.listSessionSnapshotsFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *snapshotHandler) ListDanglingSnapshots(_ context.Context, req *connect.Request[sandboxv1.ListDanglingSnapshotsRequest]) (*connect.Response[sandboxv1.ListDanglingSnapshotsResponse], error) {
-	if h.listDanglingSnapshotsFn != nil {
-		return h.listDanglingSnapshotsFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *snapshotHandler) ListWorkspaceSnapshots(_ context.Context, req *connect.Request[sandboxv1.ListWorkspaceSnapshotsRequest]) (*connect.Response[sandboxv1.ListWorkspaceSnapshotsResponse], error) {
-	if h.listWorkspaceSnapshotsFn != nil {
-		return h.listWorkspaceSnapshotsFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func newSnapshotTestClient(t *testing.T, h *snapshotHandler) *Client {
-	t.Helper()
-
-	mux := http.NewServeMux()
-	path, svc := sandboxv1connect.NewSandboxServiceHandler(h)
-	mux.Handle(path, svc)
-
-	server := httptest.NewUnstartedServer(mux)
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	t.Cleanup(server.Close)
-
-	client, err := New(WithAuthToken("tk_test_api_key"), WithBaseURL(server.URL), WithHTTPClient(server.Client()))
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-	return client
-}
 
 func TestCreateSnapshotAsyncSetsAsyncRequest(t *testing.T) {
 	t.Parallel()
 
-	h := &snapshotHandler{}
+	h := &controlHandler{}
 	h.createSnapshotFn = func(req *connect.Request[sandboxv1.CreateSnapshotRequest]) (*connect.Response[sandboxv1.CreateSnapshotResponse], error) {
 		if !req.Msg.GetAsync() {
 			t.Fatal("CreateSnapshotAsync did not set async")
@@ -93,7 +25,7 @@ func TestCreateSnapshotAsyncSetsAsyncRequest(t *testing.T) {
 		}), nil
 	}
 
-	client := newSnapshotTestClient(t, h)
+	client := newControlTestClient(t, h)
 	snapshot, err := client.CreateSnapshotAsync(context.Background(), "sess-001", "", nil)
 	if err != nil {
 		t.Fatalf("CreateSnapshotAsync: %v", err)
@@ -106,7 +38,7 @@ func TestCreateSnapshotAsyncSetsAsyncRequest(t *testing.T) {
 func TestCreateSnapshotAndWaitSubmitsAsync(t *testing.T) {
 	t.Parallel()
 
-	h := &snapshotHandler{}
+	h := &controlHandler{}
 	h.createSnapshotFn = func(req *connect.Request[sandboxv1.CreateSnapshotRequest]) (*connect.Response[sandboxv1.CreateSnapshotResponse], error) {
 		if !req.Msg.GetAsync() {
 			t.Error("CreateSnapshotAndWait did not set async")
@@ -121,7 +53,7 @@ func TestCreateSnapshotAndWaitSubmitsAsync(t *testing.T) {
 		}), nil
 	}
 
-	client := newSnapshotTestClient(t, h)
+	client := newControlTestClient(t, h)
 	snapshot, err := client.CreateSnapshotAndWait(context.Background(), "sess-001", "", nil, time.Minute)
 	if err != nil {
 		t.Fatalf("CreateSnapshotAndWait: %v", err)
@@ -134,14 +66,14 @@ func TestCreateSnapshotAndWaitSubmitsAsync(t *testing.T) {
 func TestWaitSnapshotReadyReportsFailureReason(t *testing.T) {
 	t.Parallel()
 
-	h := &snapshotHandler{}
+	h := &controlHandler{}
 	h.getSnapshotFn = func(req *connect.Request[sandboxv1.GetSnapshotRequest]) (*connect.Response[sandboxv1.GetSnapshotResponse], error) {
 		return connect.NewResponse(&sandboxv1.GetSnapshotResponse{
 			Snapshot: &sandboxv1.Snapshot{Id: req.Msg.GetSnapshotId(), State: sandboxv1.SnapshotState_SNAPSHOT_STATE_FAILED, FailureReason: "rootfs capture failed"},
 		}), nil
 	}
 
-	client := newSnapshotTestClient(t, h)
+	client := newControlTestClient(t, h)
 	_, err := client.WaitSnapshotReady(context.Background(), "snap-001", time.Minute)
 	if !errors.Is(err, ErrSnapshotFailed) {
 		t.Fatalf("WaitSnapshotReady error = %v, want ErrSnapshotFailed", err)
@@ -154,14 +86,14 @@ func TestWaitSnapshotReadyReportsFailureReason(t *testing.T) {
 func TestWaitSnapshotReadyTimeoutExplainsHowToKeepWaiting(t *testing.T) {
 	t.Parallel()
 
-	h := &snapshotHandler{}
+	h := &controlHandler{}
 	h.getSnapshotFn = func(req *connect.Request[sandboxv1.GetSnapshotRequest]) (*connect.Response[sandboxv1.GetSnapshotResponse], error) {
 		return connect.NewResponse(&sandboxv1.GetSnapshotResponse{
 			Snapshot: &sandboxv1.Snapshot{Id: req.Msg.GetSnapshotId(), State: sandboxv1.SnapshotState_SNAPSHOT_STATE_CREATING},
 		}), nil
 	}
 
-	client := newSnapshotTestClient(t, h)
+	client := newControlTestClient(t, h)
 	_, err := client.WaitSnapshotReady(context.Background(), "snap-001", 10*time.Millisecond)
 	if !errors.Is(err, ErrSnapshotWaitTimeout) {
 		t.Fatalf("WaitSnapshotReady error = %v, want ErrSnapshotWaitTimeout", err)
@@ -175,7 +107,7 @@ func TestListSnapshots(t *testing.T) {
 	t.Parallel()
 
 	workspaceID := "ws-001"
-	h := &snapshotHandler{}
+	h := &controlHandler{}
 	h.listWorkspaceSnapshotsFn = func(req *connect.Request[sandboxv1.ListWorkspaceSnapshotsRequest]) (*connect.Response[sandboxv1.ListWorkspaceSnapshotsResponse], error) {
 		if req.Msg.GetWorkspaceId() != "" {
 			t.Fatalf("unexpected workspace_id: %q", req.Msg.GetWorkspaceId())
@@ -187,7 +119,7 @@ func TestListSnapshots(t *testing.T) {
 		}), nil
 	}
 
-	client := newSnapshotTestClient(t, h)
+	client := newControlTestClient(t, h)
 	snapshots, err := client.ListSnapshots(context.Background())
 	if err != nil {
 		t.Fatalf("ListSnapshots: %v", err)
@@ -200,7 +132,7 @@ func TestListSnapshots(t *testing.T) {
 func TestListSnapshotsSupportsExplicitWorkspaceScopeForServiceCredentials(t *testing.T) {
 	t.Parallel()
 
-	h := &snapshotHandler{}
+	h := &controlHandler{}
 	h.listWorkspaceSnapshotsFn = func(req *connect.Request[sandboxv1.ListWorkspaceSnapshotsRequest]) (*connect.Response[sandboxv1.ListWorkspaceSnapshotsResponse], error) {
 		if req.Msg.GetWorkspaceId() != "ws-001" {
 			t.Fatalf("unexpected workspace_id: %q", req.Msg.GetWorkspaceId())
@@ -208,7 +140,7 @@ func TestListSnapshotsSupportsExplicitWorkspaceScopeForServiceCredentials(t *tes
 		return connect.NewResponse(&sandboxv1.ListWorkspaceSnapshotsResponse{}), nil
 	}
 
-	client := newSnapshotTestClient(t, h)
+	client := newControlTestClient(t, h)
 	if _, err := client.ListSnapshots(context.Background(), WithWorkspaceID("ws-001")); err != nil {
 		t.Fatalf("ListSnapshots: %v", err)
 	}
@@ -217,7 +149,7 @@ func TestListSnapshotsSupportsExplicitWorkspaceScopeForServiceCredentials(t *tes
 func TestListSessionSnapshots(t *testing.T) {
 	t.Parallel()
 
-	h := &snapshotHandler{}
+	h := &controlHandler{}
 	h.listSessionSnapshotsFn = func(req *connect.Request[sandboxv1.ListSessionSnapshotsRequest]) (*connect.Response[sandboxv1.ListSessionSnapshotsResponse], error) {
 		if req.Msg.GetSessionId() != "sess-001" {
 			t.Fatalf("unexpected session_id: %q", req.Msg.GetSessionId())
@@ -229,7 +161,7 @@ func TestListSessionSnapshots(t *testing.T) {
 		}), nil
 	}
 
-	client := newSnapshotTestClient(t, h)
+	client := newControlTestClient(t, h)
 	snapshots, err := client.ListSessionSnapshots(context.Background(), "sess-001")
 	if err != nil {
 		t.Fatalf("ListSessionSnapshots: %v", err)
@@ -242,7 +174,7 @@ func TestListSessionSnapshots(t *testing.T) {
 func TestListDanglingSnapshots(t *testing.T) {
 	t.Parallel()
 
-	h := &snapshotHandler{}
+	h := &controlHandler{}
 	h.listDanglingSnapshotsFn = func(req *connect.Request[sandboxv1.ListDanglingSnapshotsRequest]) (*connect.Response[sandboxv1.ListDanglingSnapshotsResponse], error) {
 		if req.Msg.GetPageSize() != 100 {
 			t.Fatalf("unexpected page_size: %d", req.Msg.GetPageSize())
@@ -254,7 +186,7 @@ func TestListDanglingSnapshots(t *testing.T) {
 		}), nil
 	}
 
-	client := newSnapshotTestClient(t, h)
+	client := newControlTestClient(t, h)
 	snapshots, err := client.ListDanglingSnapshots(context.Background())
 	if err != nil {
 		t.Fatalf("ListDanglingSnapshots: %v", err)
@@ -281,11 +213,11 @@ func notFoundThenSnapshot(misses int32, ready *sandboxv1.Snapshot) (func(*connec
 func TestWaitSnapshotReadyRetriesNotFoundRightAfterCreate(t *testing.T) {
 	t.Parallel()
 
-	h := &snapshotHandler{}
+	h := &controlHandler{}
 	var calls *atomic.Int32
 	h.getSnapshotFn, calls = notFoundThenSnapshot(2, &sandboxv1.Snapshot{Id: "snap-001", State: sandboxv1.SnapshotState_SNAPSHOT_STATE_READY})
 
-	snap, err := newSnapshotTestClient(t, h).WaitSnapshotReady(context.Background(), "snap-001", time.Minute)
+	snap, err := newControlTestClient(t, h).WaitSnapshotReady(context.Background(), "snap-001", time.Minute)
 	if err != nil {
 		t.Fatalf("WaitSnapshotReady: %v", err)
 	}
@@ -315,7 +247,7 @@ func TestWaitSnapshotReadyPollsTightlyAtFirst(t *testing.T) {
 	t.Parallel()
 
 	var gets atomic.Int32
-	h := &snapshotHandler{}
+	h := &controlHandler{}
 	h.getSnapshotFn = func(*connect.Request[sandboxv1.GetSnapshotRequest]) (*connect.Response[sandboxv1.GetSnapshotResponse], error) {
 		state := sandboxv1.SnapshotState_SNAPSHOT_STATE_CREATING
 		if gets.Add(1) > 3 {
@@ -325,7 +257,7 @@ func TestWaitSnapshotReadyPollsTightlyAtFirst(t *testing.T) {
 	}
 
 	started := time.Now()
-	if _, err := newSnapshotTestClient(t, h).WaitSnapshotReady(context.Background(), "snap-001", time.Minute); err != nil {
+	if _, err := newControlTestClient(t, h).WaitSnapshotReady(context.Background(), "snap-001", time.Minute); err != nil {
 		t.Fatalf("WaitSnapshotReady: %v", err)
 	}
 	if got := gets.Load(); got != 4 {
@@ -343,9 +275,9 @@ func TestSnapshotWaitsFailOnNotFoundAfterTheGrace(t *testing.T) {
 	snapshotNotFoundGrace, snapshotDurablePollInterval = 300*time.Millisecond, 50*time.Millisecond
 	t.Cleanup(func() { snapshotNotFoundGrace, snapshotDurablePollInterval = previousGrace, previousInterval })
 
-	h := &snapshotHandler{}
+	h := &controlHandler{}
 	h.getSnapshotFn, _ = notFoundThenSnapshot(0, nil)
-	client := newSnapshotTestClient(t, h)
+	client := newControlTestClient(t, h)
 
 	started := time.Now()
 	_, err := client.WaitSnapshotReady(context.Background(), "snap-missing", time.Minute)
@@ -367,13 +299,13 @@ func TestWaitForSnapshotDurableRetriesNotFoundRightAfterCreate(t *testing.T) {
 	snapshotDurablePollInterval = 10 * time.Millisecond
 	t.Cleanup(func() { snapshotDurablePollInterval = previousInterval })
 
-	h := &snapshotHandler{}
+	h := &controlHandler{}
 	h.getSnapshotFn, _ = notFoundThenSnapshot(2, &sandboxv1.Snapshot{
 		Id: "snap-001", State: sandboxv1.SnapshotState_SNAPSHOT_STATE_READY,
 		DurabilityState: sandboxv1.SnapshotDurabilityState_SNAPSHOT_DURABILITY_STATE_DURABLE,
 	})
 
-	snap, err := newSnapshotTestClient(t, h).WaitForSnapshotDurable(context.Background(), "snap-001")
+	snap, err := newControlTestClient(t, h).WaitForSnapshotDurable(context.Background(), "snap-001")
 	if err != nil || snap.DurabilityState != SnapshotDurabilityStateDurable {
 		t.Fatalf("WaitForSnapshotDurable = %#v, %v; want the durable snapshot", snap, err)
 	}

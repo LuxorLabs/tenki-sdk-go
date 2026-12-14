@@ -2,64 +2,23 @@ package sandbox
 
 import (
 	"context"
-	"errors"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"connectrpc.com/connect"
 	sandboxv1 "go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1"
-	"go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1/sandboxv1connect"
 )
-
-type previewURLHandler struct {
-	sandboxv1connect.UnimplementedSandboxServiceHandler
-	create func(*connect.Request[sandboxv1.CreatePreviewUrlRequest]) (*connect.Response[sandboxv1.CreatePreviewUrlResponse], error)
-	list   func(*connect.Request[sandboxv1.ListPreviewUrlsRequest]) (*connect.Response[sandboxv1.ListPreviewUrlsResponse], error)
-}
-
-func (h *previewURLHandler) CreatePreviewUrl(_ context.Context, req *connect.Request[sandboxv1.CreatePreviewUrlRequest]) (*connect.Response[sandboxv1.CreatePreviewUrlResponse], error) {
-	if h.create == nil {
-		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-	}
-	return h.create(req)
-}
-
-func (h *previewURLHandler) ListPreviewUrls(_ context.Context, req *connect.Request[sandboxv1.ListPreviewUrlsRequest]) (*connect.Response[sandboxv1.ListPreviewUrlsResponse], error) {
-	if h.list == nil {
-		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-	}
-	return h.list(req)
-}
-
-func newPreviewURLTestClient(t *testing.T, handler *previewURLHandler) *Client {
-	t.Helper()
-	mux := http.NewServeMux()
-	path, service := sandboxv1connect.NewSandboxServiceHandler(handler)
-	mux.Handle(path, service)
-	server := httptest.NewUnstartedServer(mux)
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	t.Cleanup(server.Close)
-	client, err := New(WithAuthToken("tk_test_api_key"), WithBaseURL(server.URL), WithHTTPClient(server.Client()))
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-	return client
-}
 
 func TestPreviewURLRequestsInferWorkspace(t *testing.T) {
 	t.Parallel()
 	const workspaceID = "01900000-0000-7000-8000-0000000000aa"
-	handler := &previewURLHandler{}
-	handler.create = func(req *connect.Request[sandboxv1.CreatePreviewUrlRequest]) (*connect.Response[sandboxv1.CreatePreviewUrlResponse], error) {
+	handler := &controlHandler{}
+	handler.createPreviewURLFn = func(req *connect.Request[sandboxv1.CreatePreviewUrlRequest]) (*connect.Response[sandboxv1.CreatePreviewUrlResponse], error) {
 		if req.Msg.GetWorkspaceId() != "" {
 			t.Fatalf("unexpected workspace scope: %q", req.Msg.GetWorkspaceId())
 		}
 		return connect.NewResponse(&sandboxv1.CreatePreviewUrlResponse{PreviewUrl: &sandboxv1.PreviewUrl{Id: "preview-1", WorkspaceId: workspaceID}}), nil
 	}
-	handler.list = func(req *connect.Request[sandboxv1.ListPreviewUrlsRequest]) (*connect.Response[sandboxv1.ListPreviewUrlsResponse], error) {
+	handler.listPreviewURLsFn = func(req *connect.Request[sandboxv1.ListPreviewUrlsRequest]) (*connect.Response[sandboxv1.ListPreviewUrlsResponse], error) {
 		if req.Msg.GetWorkspaceId() != "" {
 			t.Fatalf("unexpected workspace scope: %q", req.Msg.GetWorkspaceId())
 		}
@@ -73,7 +32,7 @@ func TestPreviewURLRequestsInferWorkspace(t *testing.T) {
 			NextPageToken: "next",
 		}), nil
 	}
-	client := newPreviewURLTestClient(t, handler)
+	client := newControlTestClient(t, handler)
 	if _, err := client.CreatePreviewURL(context.Background(), "demo", nil, nil); err != nil {
 		t.Fatalf("create workspace preview URL: %v", err)
 	}

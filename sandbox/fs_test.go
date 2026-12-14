@@ -5,18 +5,296 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	sandboxv1 "go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1"
 	"go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1/sandboxv1connect"
+	"pgregory.net/rapid"
 )
 
-// largeFileDataPlane enforces the data plane's unary limit and keeps one file served over both RPC shapes.
+func Test_parallelRange(t *testing.T) {
+	for _, tt := range []struct {
+		size        int64
+		lanes, lane int
+		start, end  int64
+	}{{0, 1, 0, 0, 0}, {7, 3, 0, 0, 3}, {7, 3, 2, 6, 7}, {2, 4, 3, 2, 2}} {
+		if start, end := parallelRange(tt.size, tt.lanes, tt.lane); start != tt.start || end != tt.end {
+			t.Errorf("%+v: %d..%d", tt, start, end)
+		}
+	}
+}
+
+func Test_parallelRange_Properties(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		size := rapid.Int64Range(1, 1<<30).Draw(t, "size")
+		lanes := rapid.IntRange(1, 8).Draw(t, "lanes")
+		var next int64
+		for lane := range lanes {
+			start, end := parallelRange(size, lanes, lane)
+			if start != next || end < start || end > size || start < size && end == start {
+				t.Fatalf("range %d..%d after %d", start, end, next)
+			}
+			next = end
+		}
+		if next != size {
+			t.Fatalf("covered %d of %d", next, size)
+		}
+	})
+}
+
+func TestFileInfoFromStatResponse(t *testing.T) {
+	t.Parallel()
+
+	t.Run("missing file surfaces ErrFileNotFound", func(t *testing.T) {
+		t.Parallel()
+		info, err := fileInfoFromStatResponse("/home/tenki/missing", &sandboxv1.StatResponse{Exists: false})
+		if info != nil {
+			t.Fatalf("expected nil FileInfo, got %+v", info)
+		}
+		if !errors.Is(err, ErrFileNotFound) {
+			t.Fatalf("expected ErrFileNotFound, got %v", err)
+		}
+	})
+
+	t.Run("existing file maps fields", func(t *testing.T) {
+		t.Parallel()
+		info, err := fileInfoFromStatResponse("/home/tenki/a.txt", &sandboxv1.StatResponse{
+			Exists:         true,
+			Size:           5,
+			Mode:           0o644,
+			IsDir:          false,
+			ModifiedUnixNs: 42,
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if info.Path != "/home/tenki/a.txt" || info.Size != 5 || info.Mode != 0o644 || info.ModifiedUnixNs != 42 {
+			t.Fatalf("unexpected FileInfo: %+v", info)
+		}
+	})
+
+	t.Run("nil response surfaces ErrFileNotFound", func(t *testing.T) {
+		t.Parallel()
+		_, err := fileInfoFromStatResponse("/x", nil)
+		if !errors.Is(err, ErrFileNotFound) {
+			t.Fatalf("expected ErrFileNotFound, got %v", err)
+		}
+	})
+}
+
+type writeFaultHandler struct {
+	sandboxv1connect.UnimplementedSandboxSessionDataPlaneServiceHandler
+	delta     int64
+	rejectErr *connect.Error
+}
+
+func (h *writeFaultHandler) WriteFileStream(_ context.Context,
+	stream *connect.ClientStream[sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamRequest],
+) (*connect.Response[sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamResponse], error) {
+	var received int64
+	for stream.Receive() {
+		received += int64(len(stream.Msg().GetFrame().GetData()))
+		if h.rejectErr != nil && received > 0 {
+			return nil, h.rejectErr
+		}
+	}
+	if err := stream.Err(); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamResponse{
+		Response: &sandboxv1.WriteFileStreamResponse{BytesWritten: received + h.delta},
+	}), nil
+}
+
+func (h *writeFaultHandler) WriteFile(_ context.Context,
+	req *connect.Request[sandboxv1.SandboxSessionDataPlaneServiceWriteFileRequest],
+) (*connect.Response[sandboxv1.SandboxSessionDataPlaneServiceWriteFileResponse], error) {
+	return connect.NewResponse(&sandboxv1.SandboxSessionDataPlaneServiceWriteFileResponse{
+		Response: &sandboxv1.WriteFileResponse{SizeBytes: int64(len(req.Msg.GetRequest().GetContent())) + h.delta},
+	}), nil
+}
+
+func TestWritesFailWhenTheSandboxSavesADifferentByteCount(t *testing.T) {
+	data := bytes.Repeat([]byte("x"), 64<<10)
+	writes := map[string]func(context.Context, *Session) error{
+		"WriteFile": func(ctx context.Context, s *Session) error {
+			return s.WriteFile(ctx, "/home/tenki/out", data)
+		},
+		"WriteFileStream": func(ctx context.Context, s *Session) error {
+			return s.WriteFileStream(ctx, "/home/tenki/out", bytes.NewReader(data))
+		},
+		"WriteStream": func(ctx context.Context, s *Session) error {
+			w, err := s.WriteStream(ctx, "/home/tenki/out")
+			if err != nil {
+				return err
+			}
+			if _, err := w.Write(data); err != nil {
+				return err
+			}
+			return w.Close()
+		},
+	}
+	for name, write := range writes {
+		for _, delta := range []int64{0, -1, 1, -int64(len(data))} {
+			session := newFileTestSession(t, &writeFaultHandler{delta: delta})
+			err := write(t.Context(), session)
+			if delta == 0 {
+				if err != nil {
+					t.Fatalf("%s full write: %v", name, err)
+				}
+				continue
+			}
+			if !errors.Is(err, ErrIncompleteWrite) {
+				t.Fatalf("%s delta %d: err = %v, want ErrIncompleteWrite", name, delta, err)
+			}
+		}
+	}
+}
+
+func TestWriteFileStreamReturnsTheServerRejection(t *testing.T) {
+	session := newFileTestSession(t, &writeFaultHandler{
+		rejectErr: connect.NewError(connect.CodeResourceExhausted, errors.New("no space left on device")),
+	})
+
+	err := session.WriteFileStream(t.Context(), "/home/tenki/out", io.LimitReader(zeroReader{}, 256<<20))
+	if err == nil || errors.Is(err, io.EOF) {
+		t.Fatalf("err = %v, want the server rejection instead of EOF", err)
+	}
+	if connect.CodeOf(err) != connect.CodeResourceExhausted {
+		t.Fatalf("code = %v, want resource_exhausted (err = %v)", connect.CodeOf(err), err)
+	}
+}
+
+func TestDataLossMapsToErrIncompleteWriteOnlyForWrites(t *testing.T) {
+	dataLoss := connect.NewError(connect.CodeDataLoss, errors.New("incomplete write: sandbox wrote 2 of 4 bytes"))
+	if err := mapWriteError(dataLoss); !errors.Is(err, ErrIncompleteWrite) {
+		t.Fatalf("mapWriteError = %v, want ErrIncompleteWrite", err)
+	}
+	if err := mapError(dataLoss); errors.Is(err, ErrIncompleteWrite) {
+		t.Fatalf("mapError = %v, want DATA_LOSS outside writes left unclassified", err)
+	}
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+type rejectingWriteDataPlane struct {
+	sandboxv1connect.UnimplementedSandboxSessionDataPlaneServiceHandler
+}
+
+func (rejectingWriteDataPlane) WriteFileStream(
+	context.Context,
+	*connect.ClientStream[sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamRequest],
+) (*connect.Response[sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamResponse], error) {
+	return nil, connect.NewError(connect.CodeUnavailable, errors.New("upstream unavailable"))
+}
+
+type acceptingEarlyWriteDataPlane struct {
+	sandboxv1connect.UnimplementedSandboxSessionDataPlaneServiceHandler
+}
+
+func (acceptingEarlyWriteDataPlane) WriteFileStream(
+	context.Context,
+	*connect.ClientStream[sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamRequest],
+) (*connect.Response[sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamResponse], error) {
+	return connect.NewResponse(&sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamResponse{}), nil
+}
+
+type consumingWriteDataPlane struct {
+	sandboxv1connect.UnimplementedSandboxSessionDataPlaneServiceHandler
+	received chan []byte
+}
+
+func (d consumingWriteDataPlane) WriteFileStream(
+	_ context.Context,
+	stream *connect.ClientStream[sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamRequest],
+) (*connect.Response[sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamResponse], error) {
+	var data []byte
+	for stream.Receive() {
+		data = append(data, stream.Msg().GetFrame().GetData()...)
+	}
+	if err := stream.Err(); err != nil {
+		return nil, err
+	}
+	d.received <- data
+	return connect.NewResponse(&sandboxv1.SandboxSessionDataPlaneServiceWriteFileStreamResponse{
+		Response: &sandboxv1.WriteFileStreamResponse{BytesWritten: int64(len(data))},
+	}), nil
+}
+
+func newTestFileStreamWriter(t *testing.T, handler sandboxv1connect.SandboxSessionDataPlaneServiceHandler) *fileStreamWriter {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.Handle(sandboxv1connect.NewSandboxSessionDataPlaneServiceHandler(handler))
+	server := h2cTestServer(mux)
+	t.Cleanup(server.Close)
+	httpClient := &http.Client{Transport: newHTTP2Transport(server.URL)}
+	stream := sandboxv1connect.NewSandboxSessionDataPlaneServiceClient(httpClient, server.URL).WriteFileStream(context.Background())
+	return &fileStreamWriter{stream: stream}
+}
+
+func writeUntilError(writer *fileStreamWriter) error {
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if _, err := writer.Write([]byte("chunk")); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func TestFileStreamWriterFailsWhenServerEndsStreamEarly(t *testing.T) {
+	writer := newTestFileStreamWriter(t, acceptingEarlyWriteDataPlane{})
+	err := writeUntilError(writer)
+	if err == nil {
+		t.Fatal("writes kept succeeding after the server ended the stream")
+	}
+	if errors.Is(err, io.EOF) || !errors.Is(err, ErrStreamClosed) || !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("err=%v, want ErrStreamClosed and io.ErrClosedPipe for data the server never received", err)
+	}
+}
+
+func TestFileStreamWriterReturnsServerErrorAfterEarlyReject(t *testing.T) {
+	writer := newTestFileStreamWriter(t, rejectingWriteDataPlane{})
+	err := writeUntilError(writer)
+	if err == nil {
+		t.Fatal("writes kept succeeding after the server rejected the stream")
+	}
+	if code := connect.CodeOf(err); code != connect.CodeUnavailable {
+		t.Fatalf("code=%v err=%v, want the server's unavailable error instead of a bare EOF", code, err)
+	}
+	if closeErr := writer.Close(); connect.CodeOf(closeErr) != connect.CodeUnavailable {
+		t.Fatalf("close after a failed write: %v, want the same server error", closeErr)
+	}
+}
+
+func TestFileStreamWriterSucceedsWhenServerConsumesAllData(t *testing.T) {
+	handler := consumingWriteDataPlane{received: make(chan []byte, 1)}
+	writer := newTestFileStreamWriter(t, handler)
+	for _, chunk := range []string{"foo", "bar", "baz"} {
+		if _, err := writer.Write([]byte(chunk)); err != nil {
+			t.Fatalf("write %q: %v", chunk, err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if got := string(<-handler.received); got != "foobarbaz" {
+		t.Fatalf("server received %q, want %q", got, "foobarbaz")
+	}
+}
+
 type largeFileDataPlane struct {
 	sandboxv1connect.UnimplementedSandboxSessionDataPlaneServiceHandler
 	mu            sync.Mutex
@@ -26,41 +304,41 @@ type largeFileDataPlane struct {
 	maxFrameBytes int
 	streamReads   int
 	rangeReads    int
-	// reportedSizeDelta makes ranged reads report a different file size, as if the file changed mid-read.
+
 	reportedSizeDelta int64
-	// ignoreUploads answers parts like a server that predates parallel writes; refuseParallel like an old guest.
+
 	ignoreUploads  bool
 	refuseParallel bool
-	// legacyStat stats like a server that predates parallel writes, which never advertises them.
+
 	legacyStat bool
-	// failWholeFileStreams fails every write stream that is not a part, leaving the file as it was.
+
 	failWholeFileStreams bool
-	// failParts fails every part as if its connection dropped; onPart runs when a part arrives.
+
 	failParts bool
 	onPart    func()
-	// neverCommit and commitEveryPart misreport which part committed the upload.
+
 	neverCommit     bool
 	commitEveryPart bool
-	// statDir stats the path as a directory; statErr fails every stat.
+
 	statDir        bool
 	statErr        error
 	parallelParts  int
 	upload         []byte
 	uploadReceived int64
-	// failRanges makes ranged reads past the first range fail, as if their connection dropped.
+
 	failRanges bool
-	// failStreams makes every ReadFileStream fail, ranged or whole-file.
+
 	failStreams bool
-	// onRangeRead runs when a ranged read starts.
+
 	onRangeRead func()
-	// tooLargeSize overrides the size_bytes a refused unary ReadFile reports.
+
 	tooLargeSize *int64
-	// fileMode is the existing file's stat mode; zero means none exists until content is set, which stats as 0644.
+
 	fileMode        uint32
 	streamStartMode uint32
-	// startModes holds the mode of every write stream's start frame, parallel parts included.
+
 	startModes []uint32
-	// replacedDuringRead gives every stat a new mtime, as if the file were replaced between stats.
+
 	replacedDuringRead bool
 	stats              int64
 }
@@ -228,19 +506,9 @@ func (d *largeFileDataPlane) ReadFileStream(_ context.Context,
 	})
 }
 
-func newLargeFileSession(t *testing.T, dp *largeFileDataPlane) *Session {
-	t.Helper()
-	mux := http.NewServeMux()
-	path, service := sandboxv1connect.NewSandboxSessionDataPlaneServiceHandler(dp)
-	mux.Handle(path, service)
-	server := h2cTestServer(mux)
-	t.Cleanup(server.Close)
-	return newStreamTestSession(newStreamTestClient(t, &streamTestHandler{}), server.URL)
-}
-
 func TestFilesAboveTheUnaryLimitRoundTripOverStreams(t *testing.T) {
 	dp := &largeFileDataPlane{}
-	session := newLargeFileSession(t, dp)
+	session := newFileTestSession(t, dp)
 	data := bytes.Repeat([]byte("0123456789abcdef"), (maxUnaryFileBytes+3<<20)/16)
 
 	if err := session.WriteFile(t.Context(), "/home/tenki/big", data); err != nil {
@@ -258,12 +526,36 @@ func TestFilesAboveTheUnaryLimitRoundTripOverStreams(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile: %v", err)
 	}
-	// 35 MiB in parts of at least 8 MiB.
+
 	if dp.rangeReads != 5 || dp.streamReads != 5 {
 		t.Fatalf("range reads = %d, stream reads = %d; want 5 ranged reads", dp.rangeReads, dp.streamReads)
 	}
 	if !bytes.Equal(got, data) {
 		t.Fatalf("read %d bytes that differ from the %d written", len(got), len(data))
+	}
+}
+
+func TestLargeWriteKeepsAnExistingFilesMode(t *testing.T) {
+	data := bytes.Repeat([]byte("x"), maxUnaryFileBytes+1)
+	for _, tc := range []struct {
+		name     string
+		fileMode uint32
+		want     uint32
+	}{
+		{name: "new file", fileMode: 0, want: 0o644},
+		{name: "existing 0600 file", fileMode: 0o600, want: 0o600},
+		{name: "existing setuid file", fileMode: uint32(os.ModeSetuid) | 0o750, want: 0o750},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dp := &largeFileDataPlane{fileMode: tc.fileMode}
+			session := newFileTestSession(t, dp)
+			if err := session.WriteFile(t.Context(), "/home/tenki/big", data); err != nil {
+				t.Fatalf("WriteFile: %v", err)
+			}
+			if dp.streamStartMode != tc.want {
+				t.Fatalf("stream start mode = %o, want %o", dp.streamStartMode, tc.want)
+			}
+		})
 	}
 }
 
@@ -284,7 +576,7 @@ func TestParallelWriteKeepsAnExistingFilesMode(t *testing.T) {
 		} {
 			t.Run(path.name+"/"+tc.name, func(t *testing.T) {
 				dp := &largeFileDataPlane{fileMode: tc.fileMode, refuseParallel: path.refuse}
-				session := newLargeFileSession(t, dp)
+				session := newFileTestSession(t, dp)
 				if err := session.WriteFile(t.Context(), "/home/tenki/big", data); err != nil {
 					t.Fatalf("WriteFile: %v", err)
 				}
@@ -303,7 +595,7 @@ func TestParallelWriteKeepsAnExistingFilesMode(t *testing.T) {
 
 func TestFilesWithinTheUnaryLimitStayUnary(t *testing.T) {
 	dp := &largeFileDataPlane{}
-	session := newLargeFileSession(t, dp)
+	session := newFileTestSession(t, dp)
 	data := bytes.Repeat([]byte("x"), maxUnaryFileBytes)
 
 	if err := session.WriteFile(t.Context(), "/home/tenki/small", data); err != nil {
@@ -323,7 +615,7 @@ func TestFilesWithinTheUnaryLimitStayUnary(t *testing.T) {
 }
 
 func TestReadFileKeepsOtherUnaryErrors(t *testing.T) {
-	session := newWriteFaultSession(t, &writeFaultHandler{})
+	session := newFileTestSession(t, &writeFaultHandler{})
 	_, err := session.ReadFile(t.Context(), "/home/tenki/missing")
 	if err == nil || errors.Is(err, ErrFileTooLarge) {
 		t.Fatalf("err = %v, want the unary error without a stream fallback", err)
@@ -332,7 +624,7 @@ func TestReadFileKeepsOtherUnaryErrors(t *testing.T) {
 
 func TestReadFileFallsBackToOneStreamWhenTheFileSizeChanges(t *testing.T) {
 	dp := &largeFileDataPlane{reportedSizeDelta: 1}
-	session := newLargeFileSession(t, dp)
+	session := newFileTestSession(t, dp)
 	data := bytes.Repeat([]byte("0123456789abcdef"), (maxUnaryFileBytes+3<<20)/16)
 	if err := session.WriteFile(t.Context(), "/home/tenki/big", data); err != nil {
 		t.Fatalf("WriteFile: %v", err)
@@ -353,7 +645,7 @@ func TestReadFileFallsBackToOneStreamWhenTheFileSizeChanges(t *testing.T) {
 func TestReadFileFallsBackToOneStreamWhenARangeFails(t *testing.T) {
 	data := bytes.Repeat([]byte("0123456789abcdef"), (maxUnaryFileBytes+3<<20)/16)
 	dp := &largeFileDataPlane{content: data, failRanges: true}
-	session := newLargeFileSession(t, dp)
+	session := newFileTestSession(t, dp)
 
 	got, err := session.ReadFile(t.Context(), "/home/tenki/big")
 	if err != nil {
@@ -370,7 +662,7 @@ func TestReadFileFallsBackToOneStreamWhenARangeFails(t *testing.T) {
 func TestReadFileFallsBackToOneStreamWhenTheFileIsReplacedDuringTheRead(t *testing.T) {
 	data := bytes.Repeat([]byte("0123456789abcdef"), (maxUnaryFileBytes+3<<20)/16)
 	dp := &largeFileDataPlane{content: data, replacedDuringRead: true}
-	session := newLargeFileSession(t, dp)
+	session := newFileTestSession(t, dp)
 
 	got, err := session.ReadFile(t.Context(), "/home/tenki/big")
 	if err != nil {
@@ -387,7 +679,7 @@ func TestReadFileFallsBackToOneStreamWhenTheFileIsReplacedDuringTheRead(t *testi
 func TestReadFileReturnsTheStreamErrorWhenTheFallbackAlsoFails(t *testing.T) {
 	data := bytes.Repeat([]byte("x"), maxUnaryFileBytes+1)
 	dp := &largeFileDataPlane{content: data, failStreams: true}
-	session := newLargeFileSession(t, dp)
+	session := newFileTestSession(t, dp)
 
 	_, err := session.ReadFile(t.Context(), "/home/tenki/big")
 	if err == nil || !strings.Contains(err.Error(), "permission denied") {
@@ -405,7 +697,7 @@ func TestReadFileReturnsTheCallersCancellationDuringAParallelRead(t *testing.T) 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	dp := &largeFileDataPlane{content: data, onRangeRead: cancel}
-	session := newLargeFileSession(t, dp)
+	session := newFileTestSession(t, dp)
 
 	_, err := session.ReadFile(ctx, "/home/tenki/big")
 	if !errors.Is(err, context.Canceled) {
@@ -482,7 +774,7 @@ func Test_Session_largeWriteTarget(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			mode, parallel, err := newLargeFileSession(t, tc.dp).largeWriteTarget(t.Context(), "/home/tenki/big", "")
+			mode, parallel, err := newFileTestSession(t, tc.dp).largeWriteTarget(t.Context(), "/home/tenki/big", "")
 			if gotErr := fmt.Sprint(err); (tc.wantErr == "") != (err == nil) || !strings.Contains(gotErr, tc.wantErr) {
 				t.Fatalf("largeWriteTarget error = %v, want %q", err, tc.wantErr)
 			}
@@ -579,7 +871,7 @@ func Test_Session_WriteFile(t *testing.T) {
 			if tc.cancelOnPart {
 				tc.dp.onPart, tc.dp.failParts = cancel, true
 			}
-			session := newLargeFileSession(t, tc.dp)
+			session := newFileTestSession(t, tc.dp)
 			err := session.WriteFile(ctx, "/home/tenki/big", data)
 			if gotErr := fmt.Sprint(err); (tc.wantErr == "") != (err == nil) || !strings.Contains(gotErr, tc.wantErr) {
 				t.Fatalf("WriteFile error = %v, want %q", err, tc.wantErr)
@@ -605,7 +897,7 @@ func TestWriteFileSkipsPartsAfterTheSandboxRefusedThem(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dp := tc.dp
-			session := newLargeFileSession(t, dp)
+			session := newFileTestSession(t, dp)
 			data := bytes.Repeat([]byte("0123456789abcdef"), (maxUnaryFileBytes+3<<20)/16)
 			if err := session.WriteFile(t.Context(), "/home/tenki/big", data); err != nil {
 				t.Fatalf("WriteFile: %v", err)
@@ -625,7 +917,7 @@ func TestReadFileStreamsWhenTheReportedSizeIsZeroOrImplausible(t *testing.T) {
 	data := bytes.Repeat([]byte("0123456789abcdef"), (maxUnaryFileBytes+1<<20)/16)
 	for _, reported := range []int64{0, parallelReadMaxBytes + 1, 1 << 50} {
 		dp := &largeFileDataPlane{content: data, tooLargeSize: &reported}
-		session := newLargeFileSession(t, dp)
+		session := newFileTestSession(t, dp)
 		got, err := session.ReadFile(t.Context(), "/home/tenki/big")
 		if err != nil {
 			t.Fatalf("reported %d: ReadFile: %v", reported, err)
@@ -634,4 +926,29 @@ func TestReadFileStreamsWhenTheReportedSizeIsZeroOrImplausible(t *testing.T) {
 			t.Fatalf("reported %d: range reads = %d, stream reads = %d, want one whole-file stream", reported, dp.rangeReads, dp.streamReads)
 		}
 	}
+}
+
+func Test_Session_WriteFileStream_Properties(t *testing.T) {
+	handlers := map[int64]*Session{}
+	for _, delta := range []int64{-1, 0, 1} {
+		handlers[delta] = newFileTestSession(t, &writeFaultHandler{delta: delta})
+	}
+	ctx := t.Context()
+	rapid.Check(t, func(t *rapid.T) {
+		text := "🌍" + rapid.String().Draw(t, "text")
+		delta := rapid.Int64Range(-1, 1).Draw(t, "delta")
+		width := rapid.IntRange(1, 8).Draw(t, "width")
+		var readers []io.Reader
+		for part := range slices.Chunk([]byte(text), width) {
+			readers = append(readers, bytes.NewReader(part))
+		}
+		err := handlers[delta].WriteFileStream(ctx, "/out", io.MultiReader(readers...))
+		var want error
+		if delta != 0 {
+			want = ErrIncompleteWrite
+		}
+		if !errors.Is(err, want) {
+			t.Fatalf("write: %v want %v", err, want)
+		}
+	})
 }

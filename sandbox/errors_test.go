@@ -1,10 +1,14 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
+	"pgregory.net/rapid"
 )
 
 // Coverage for git operation failure classification (retryable vs terminal).
@@ -113,6 +117,11 @@ func TestMapError_TypedMappings(t *testing.T) {
 			want: ErrTemplateBuildInProgress,
 		},
 		{
+			name: "When_a_session_terminates_during_git_then_should_report_termination",
+			err:  connect.NewError(connect.CodeFailedPrecondition, errors.New("git clone failed (exit_code=128); TLS session terminated Permission denied")),
+			want: ErrSessionTerminated,
+		},
+		{
 			name: "ssh failed precondition",
 			err:  connect.NewError(connect.CodeFailedPrecondition, errors.New("ssh is not enabled for this sandbox")),
 			want: ErrSSHUnavailable,
@@ -121,6 +130,16 @@ func TestMapError_TypedMappings(t *testing.T) {
 			name: "invalid state",
 			err:  connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox is not ready")),
 			want: ErrInvalidState,
+		},
+		{
+			name: "template not found",
+			err:  connect.NewError(connect.CodeNotFound, errors.New("template not found")),
+			want: ErrTemplateNotFound,
+		},
+		{
+			name: "registry image not found",
+			err:  connect.NewError(connect.CodeNotFound, errors.New("registry image version not found")),
+			want: ErrRegistryImageNotFound,
 		},
 		{
 			name: "storage connection not found",
@@ -150,9 +169,39 @@ func TestMapError_TypedMappings(t *testing.T) {
 			want: ErrStorageConnectionDisabled,
 		},
 		{
+			name: "session not found",
+			err:  connect.NewError(connect.CodeNotFound, errors.New("session not found")),
+			want: ErrSessionNotFound,
+		},
+		{
+			name: "template build already in progress",
+			err:  connect.NewError(connect.CodeFailedPrecondition, errors.New("template build already in progress")),
+			want: ErrTemplateBuildInProgress,
+		},
+		{
+			name: "snapshot not yet durable",
+			err:  connect.NewError(connect.CodeFailedPrecondition, errors.New("snapshot not yet durable on a reachable host")),
+			want: ErrSnapshotNotDurable,
+		},
+		{
 			name: "resume did not land",
 			err:  connect.NewError(connect.CodeAborted, errors.New("resume failed, session is PAUSED: restore timed out")),
 			want: ErrResumeFailed,
+		},
+		{
+			name: "session metrics not configured",
+			err:  connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox session metrics are not configured")),
+			want: ErrInvalidState,
+		},
+		{
+			name: "invalid argument",
+			err:  connect.NewError(connect.CodeInvalidArgument, errors.New("name must be at most 63 characters")),
+			want: ErrInvalidArgument,
+		},
+		{
+			name: "unavailable",
+			err:  connect.NewError(connect.CodeUnavailable, errors.New("paused source is still being torn down, retry shortly")),
+			want: ErrUnavailable,
 		},
 	}
 
@@ -221,12 +270,13 @@ func TestMapError_OtherAbortedErrorsStayUntyped(t *testing.T) {
 func TestMapError_GitOperationFailed(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
+	type gitCase struct {
 		name          string
 		message       string
 		wantRetryable bool
 		wantStderr    string
-	}{
+	}
+	tests := []gitCase{
 		{
 			name:          "transient egress reset is retryable",
 			message:       "git clone failed (exit_code=128); check the repository, ref and access token: fatal: unable to access 'https://github.com/x/y': Recv failure: Connection reset by peer",
@@ -259,6 +309,9 @@ func TestMapError_GitOperationFailed(t *testing.T) {
 		},
 	}
 
+	for _, tt := range loadParityVectors(t).GitFailures {
+		tests = append(tests, gitCase{tt.Stderr, "git clone failed (exit_code=128); check the repository, ref and access token: " + tt.Stderr, tt.Retryable, tt.Stderr})
+	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -282,5 +335,163 @@ func TestMapError_GitOperationFailed(t *testing.T) {
 				t.Fatalf("git failure must not map to ErrInvalidState")
 			}
 		})
+	}
+}
+
+func Test_mapError_Properties(t *testing.T) {
+	t.Run("When_status_denies_access_then_should_ignore_git_hints", rapid.MakeCheck(func(t *rapid.T) {
+		tt := rapid.SampledFrom([]struct {
+			code connect.Code
+			want error
+		}{{connect.CodeUnauthenticated, ErrUnauthorized}, {connect.CodePermissionDenied, ErrPermissionDenied}}).Draw(t, "status")
+		msg := "git clone failed (exit_code=128); HTTP 503 " + rapid.StringMatching("[a-zA-Z0-9 ]{0,60}").Draw(t, "detail")
+		err := mapError(connect.NewError(tt.code, errors.New(msg)))
+		if !errors.Is(err, tt.want) || connect.CodeOf(err) != tt.code {
+			t.Fatalf("status %v mapped to %v", tt.code, err)
+		}
+	}))
+	t.Run("When_git_reports_both_kinds_of_failure_then_should_fail_closed", rapid.MakeCheck(func(t *rapid.T) {
+		transient := rapid.SampledFrom([]string{"TLS", "HTTP 503", "early EOF"}).Draw(t, "transient")
+		terminal := rapid.SampledFrom([]string{"Authentication failed", "Permission denied", "Repository not found"}).Draw(t, "terminal")
+		msg := "git clone failed (exit_code=128); " + transient + " " + rapid.StringMatching("[0-9a-f]{7,40}").Draw(t, "ref") + " " + terminal
+		err := mapError(connect.NewError(connect.CodeFailedPrecondition, errors.New(msg)))
+		var git *GitOperationFailedError
+		if !errors.As(err, &git) || git.Retryable {
+			t.Fatalf("expected terminal git error: %v", err)
+		}
+	}))
+}
+
+func Fuzz_mapError(f *testing.F) {
+	f.Add("git clone failed (exit_code=128): TLS")
+	f.Add("file too large for ReadFile: size_bytes=20 max_bytes=10")
+	f.Fuzz(func(t *testing.T, msg string) {
+		for _, code := range []connect.Code{connect.CodeFailedPrecondition, connect.CodeResourceExhausted} {
+			err := mapError(connect.NewError(code, errors.New(msg)))
+			if err == nil {
+				t.Fatal("lost RPC error")
+			}
+		}
+	})
+}
+
+// Node-agent wire text for a refused unary ReadFile; the TypeScript and Python SDK tests use the same string.
+const fileTooLargeWireText = "file too large for ReadFile: size_bytes=1100000000 max_bytes=33554432; use ReadFileStream"
+
+func TestMapError_FileTooLarge(t *testing.T) {
+	t.Parallel()
+
+	mapped := mapError(connect.NewError(connect.CodeResourceExhausted, errors.New(fileTooLargeWireText)))
+
+	if !errors.Is(mapped, ErrFileTooLarge) {
+		t.Fatalf("expected ErrFileTooLarge, got %v", mapped)
+	}
+	var tooLarge *FileTooLargeError
+	if !errors.As(mapped, &tooLarge) {
+		t.Fatalf("expected *FileTooLargeError, got %T", mapped)
+	}
+	if tooLarge.SizeBytes != 1100000000 || tooLarge.MaxBytes != 33554432 {
+		t.Fatalf("sizes = %d/%d, want 1100000000/33554432", tooLarge.SizeBytes, tooLarge.MaxBytes)
+	}
+	if tooLarge.Operation != "ReadFile" {
+		t.Fatalf("operation = %q, want ReadFile", tooLarge.Operation)
+	}
+	if errors.Is(mapped, ErrQuotaExceeded) {
+		t.Fatal("a refused read is not a quota error")
+	}
+}
+
+func TestMapError_FileTooLargeForWrite(t *testing.T) {
+	t.Parallel()
+
+	mapped := mapError(connect.NewError(connect.CodeResourceExhausted,
+		errors.New("file too large for WriteFile: size_bytes=94371840 max_bytes=33554432; use WriteFileStream")))
+
+	var tooLarge *FileTooLargeError
+	if !errors.As(mapped, &tooLarge) || tooLarge.Operation != "WriteFile" || tooLarge.SizeBytes != 94371840 {
+		t.Fatalf("got %#v", mapped)
+	}
+}
+
+func TestMapError_FileTooLargeWithOverlongNumberStaysUntyped(t *testing.T) {
+	t.Parallel()
+
+	mapped := mapError(connect.NewError(connect.CodeResourceExhausted,
+		errors.New("file too large for ReadFile: size_bytes=12345678901234567890 max_bytes=33554432; use ReadFileStream")))
+
+	if errors.Is(mapped, ErrFileTooLarge) {
+		t.Fatalf("an unparseable size must not produce a typed error, got %v", mapped)
+	}
+}
+
+func TestMapError_ResourceExhaustedWithoutFileSizeStaysQuota(t *testing.T) {
+	t.Parallel()
+
+	mapped := mapError(connect.NewError(connect.CodeResourceExhausted, errors.New("workspace quota exceeded")))
+
+	if !errors.Is(mapped, ErrQuotaExceeded) || errors.Is(mapped, ErrFileTooLarge) {
+		t.Fatalf("expected ErrQuotaExceeded only, got %v", mapped)
+	}
+}
+
+// Node-agent wire text for Stat on a guest agent that predates the fs primitives; the TypeScript and Python SDK tests use the same string.
+const legacyGuestStatWireText = "guest_error: unknown request type: *sandboxv1.GuestRequest_Stat"
+
+func TestMapError_LegacyGuestIsCapabilityUnavailable(t *testing.T) {
+	t.Parallel()
+
+	for _, code := range []connect.Code{connect.CodeUnimplemented, connect.CodeInternal} {
+		mapped := mapError(connect.NewError(code, errors.New(legacyGuestStatWireText)))
+
+		var unavailable *CapabilityUnavailableError
+		if !errors.As(mapped, &unavailable) || !IsCapabilityUnavailable(mapped) {
+			t.Fatalf("code %v: expected *CapabilityUnavailableError, got %T %v", code, mapped, mapped)
+		}
+		if unavailable.Primitive != "Stat" {
+			t.Fatalf("code %v: primitive = %q, want Stat", code, unavailable.Primitive)
+		}
+		if connect.CodeOf(mapped) != code {
+			t.Fatalf("code %v: the connect error must stay reachable, CodeOf = %v", code, connect.CodeOf(mapped))
+		}
+	}
+}
+
+func TestMapError_FileErrorIsNotCapabilityUnavailable(t *testing.T) {
+	t.Parallel()
+
+	mapped := mapError(connect.NewError(connect.CodeInternal, errors.New("guest_error: read /home/tenki/f: input/output error")))
+
+	if IsCapabilityUnavailable(mapped) {
+		t.Fatalf("a guest I/O error must not read as a missing capability, got %v", mapped)
+	}
+}
+
+func TestStatOnLegacyGuestIsCapabilityUnavailable(t *testing.T) {
+	t.Parallel()
+	dataPlane := &readinessDataPlaneHandler{
+		statErr: connect.NewError(connect.CodeUnimplemented, errors.New(legacyGuestStatWireText)),
+	}
+	client, _ := newReadinessHarness(t, &readinessEngineHandler{}, dataPlane, WithDataPlaneReadyTimeout(time.Second))
+	session := &Session{client: client, ID: "session-1"}
+
+	_, err := session.Stat(context.Background(), "/home/tenki/f.bin")
+
+	if !IsCapabilityUnavailable(err) {
+		t.Fatalf("expected a capability-unavailable error over the wire, got %T %v", err, err)
+	}
+}
+
+func TestWriteFileStreamOnLegacyGuestIsCapabilityUnavailable(t *testing.T) {
+	t.Parallel()
+	dataPlane := &readinessDataPlaneHandler{
+		writeStreamErr: connect.NewError(connect.CodeUnimplemented, errors.New("unknown request type: *sandboxv1.GuestRequest_WriteStream")),
+	}
+	client, _ := newReadinessHarness(t, &readinessEngineHandler{}, dataPlane, WithDataPlaneReadyTimeout(time.Second))
+	session := &Session{client: client, ID: "session-1"}
+
+	err := session.WriteFileStream(context.Background(), "/home/tenki/f.bin", strings.NewReader("payload"))
+
+	if !IsCapabilityUnavailable(err) {
+		t.Fatalf("expected a capability-unavailable error over the wire, got %T %v", err, err)
 	}
 }

@@ -12,9 +12,9 @@ import (
 
 const snapshotTestSessionID = "22222222-2222-4222-8222-222222222222"
 
-func newSnapshotTestSession(t *testing.T, h *snapshotHandler) *Session {
+func newSnapshotTestSession(t *testing.T, h *controlHandler) *Session {
 	t.Helper()
-	return newSession(newSnapshotTestClient(t, h), &sandboxv1.SandboxSession{
+	return newSession(newControlTestClient(t, h), &sandboxv1.SandboxSession{
 		Id: snapshotTestSessionID, State: sandboxv1.SessionState_SESSION_STATE_RUNNING,
 	})
 }
@@ -22,7 +22,7 @@ func newSnapshotTestSession(t *testing.T, h *snapshotHandler) *Session {
 func TestSessionSnapshotWaitsUntilReady(t *testing.T) {
 	t.Parallel()
 
-	h := &snapshotHandler{}
+	h := &controlHandler{}
 	h.createSnapshotFn = func(req *connect.Request[sandboxv1.CreateSnapshotRequest]) (*connect.Response[sandboxv1.CreateSnapshotResponse], error) {
 		if req.Msg.GetSessionId() != snapshotTestSessionID {
 			t.Errorf("session id = %q, want %q", req.Msg.GetSessionId(), snapshotTestSessionID)
@@ -55,7 +55,7 @@ func TestSessionSnapshotWaitsUntilReady(t *testing.T) {
 func TestSessionSnapshotNoWaitReturnsTheCreatedSnapshot(t *testing.T) {
 	t.Parallel()
 
-	h := &snapshotHandler{}
+	h := &controlHandler{}
 	h.createSnapshotFn = func(req *connect.Request[sandboxv1.CreateSnapshotRequest]) (*connect.Response[sandboxv1.CreateSnapshotResponse], error) {
 		if !req.Msg.GetAsync() {
 			t.Error("Snapshot with NoWait did not submit asynchronously")
@@ -84,7 +84,7 @@ func TestSessionSnapshotNoWaitReturnsTheCreatedSnapshot(t *testing.T) {
 func TestSessionSnapshotStopsWaitingAfterWaitTimeout(t *testing.T) {
 	t.Parallel()
 
-	h := &snapshotHandler{}
+	h := &controlHandler{}
 	creating := func(id string) *sandboxv1.Snapshot {
 		return &sandboxv1.Snapshot{Id: id, SessionId: snapshotTestSessionID, State: sandboxv1.SnapshotState_SNAPSHOT_STATE_CREATING}
 	}
@@ -107,7 +107,7 @@ func TestSessionSnapshotStopsWaitingAfterWaitTimeout(t *testing.T) {
 func TestSessionSnapshotNegativeWaitTimeoutUsesTheDefault(t *testing.T) {
 	t.Parallel()
 
-	h := &snapshotHandler{}
+	h := &controlHandler{}
 	h.createSnapshotFn = func(req *connect.Request[sandboxv1.CreateSnapshotRequest]) (*connect.Response[sandboxv1.CreateSnapshotResponse], error) {
 		return connect.NewResponse(&sandboxv1.CreateSnapshotResponse{
 			Snapshot: &sandboxv1.Snapshot{Id: "snap-004", SessionId: req.Msg.GetSessionId(), State: sandboxv1.SnapshotState_SNAPSHOT_STATE_CREATING},
@@ -131,7 +131,7 @@ func TestSessionSnapshotNegativeWaitTimeoutUsesTheDefault(t *testing.T) {
 func TestSessionSnapshotReturnsCreateErrors(t *testing.T) {
 	t.Parallel()
 
-	h := &snapshotHandler{}
+	h := &controlHandler{}
 	h.createSnapshotFn = func(*connect.Request[sandboxv1.CreateSnapshotRequest]) (*connect.Response[sandboxv1.CreateSnapshotResponse], error) {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, nil)
 	}

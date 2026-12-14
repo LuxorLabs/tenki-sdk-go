@@ -40,7 +40,7 @@ func validateSecretFiles(files []*RuntimeSecretFile, count int) bool {
 	}
 	for i, file := range files {
 		target := file.GetPath()
-		if !utf8.ValidString(target) || len(target) > 4096 || path.Clean(target) != target || strings.ContainsAny(target, "\x00\r\n\t") {
+		if !utf8.ValidString(target) || len(target) > 4096 || path.Clean(target) != target || strings.IndexFunc(target, func(r rune) bool { return r < 0x20 }) >= 0 {
 			return false
 		}
 		allowed := false

@@ -409,7 +409,7 @@ func (c *Command) openRunStream(ctx context.Context) (*dataPlaneRunStream, *sand
 }
 
 // runTimeoutMs renders RunOptions.Timeout for the wire; 0 means unbounded.
-// Clamped so an oversized budget cannot wrap into a much shorter one.
+// Clamped so an oversized budget cannot wrap, and a sub-millisecond one rounds up to 1.
 func runTimeoutMs(timeout *time.Duration) uint32 {
 	if timeout == nil || *timeout <= 0 {
 		return 0
@@ -418,7 +418,7 @@ func runTimeoutMs(timeout *time.Duration) uint32 {
 	if ms > math.MaxUint32 {
 		return math.MaxUint32
 	}
-	return uint32(ms)
+	return max(1, uint32(ms))
 }
 
 func (h *RunHandle) pumpStdin(r *io.PipeReader) {

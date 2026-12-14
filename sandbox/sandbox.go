@@ -681,7 +681,8 @@ func deriveGatewayAddress(baseURL string) string {
 		return ""
 	}
 
-	host := u.Hostname()
+	u.User = nil
+	host := strings.ToLower(u.Hostname())
 	port := u.Port()
 
 	switch {

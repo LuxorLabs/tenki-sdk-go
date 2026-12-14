@@ -77,6 +77,20 @@ func TestCreateSendsMaxDuration(t *testing.T) {
 	}
 }
 
+func TestCreateCanSuppressWarnings(t *testing.T) {
+	client := &Client{}
+	response := &sandboxv1.CreateSessionResponse{
+		Session:  &sandboxv1.SandboxSession{Id: "session-1"},
+		Warnings: []*sandboxv1.SandboxWarning{{Message: "duration discarded"}},
+	}
+
+	session := newSessionFromCreate(client, response)
+
+	if len(session.Warnings) != 1 {
+		t.Fatalf("warnings got %d, want 1", len(session.Warnings))
+	}
+}
+
 func TestUpdateRetainsAndEmitsWarnings(t *testing.T) {
 	handler := &warningTestHandler{}
 	server, client := newWaitSessionTestServer(t, handler)
@@ -102,6 +116,23 @@ func TestUpdateRetainsAndEmitsWarnings(t *testing.T) {
 	}
 	if len(emitted) != 1 || emitted[0] != session.Warnings[0] {
 		t.Fatalf("emitted warnings got %#v", emitted)
+	}
+}
+
+func TestMaxDurationOptionsConfigureCreateAndUpdate(t *testing.T) {
+	maxDuration := 45 * time.Minute
+	createCfg := createConfig{}
+	updateCfg := updateSessionConfig{}
+	createOptionFactory := (func(time.Duration) CreateOption)(WithMaxDuration)
+
+	createOptionFactory(maxDuration).applyCreate(&createCfg)
+	WithSetMaxDuration(maxDuration).applyUpdateSession(&updateCfg)
+
+	if createCfg.maxDuration == nil || *createCfg.maxDuration != maxDuration {
+		t.Fatalf("create max duration got %v, want %v", createCfg.maxDuration, maxDuration)
+	}
+	if updateCfg.maxDuration == nil || *updateCfg.maxDuration != maxDuration {
+		t.Fatalf("update max duration got %v, want %v", updateCfg.maxDuration, maxDuration)
 	}
 }
 

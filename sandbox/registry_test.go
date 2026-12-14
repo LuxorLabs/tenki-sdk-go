@@ -3,50 +3,11 @@ package sandbox
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"connectrpc.com/connect"
 	sandboxv1 "go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1"
-	"go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1/sandboxv1connect"
 )
-
-type registryHandler struct {
-	sandboxv1connect.UnimplementedSandboxServiceHandler
-
-	deleteRegistryImageVersionFn func(*connect.Request[sandboxv1.DeleteRegistryImageVersionRequest]) (*connect.Response[sandboxv1.DeleteRegistryImageVersionResponse], error)
-}
-
-func (h *registryHandler) DeleteRegistryImageVersion(
-	_ context.Context,
-	req *connect.Request[sandboxv1.DeleteRegistryImageVersionRequest],
-) (*connect.Response[sandboxv1.DeleteRegistryImageVersionResponse], error) {
-	if h.deleteRegistryImageVersionFn != nil {
-		return h.deleteRegistryImageVersionFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func newRegistryTestClient(t *testing.T, h *registryHandler) *Client {
-	t.Helper()
-
-	mux := http.NewServeMux()
-	path, service := sandboxv1connect.NewSandboxServiceHandler(h)
-	mux.Handle(path, service)
-
-	server := httptest.NewUnstartedServer(mux)
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	t.Cleanup(server.Close)
-
-	client, err := New(WithAuthToken("tk_test_api_key"), WithBaseURL(server.URL), WithHTTPClient(server.Client()))
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-	return client
-}
 
 func TestDeleteRegistryImageVersion(t *testing.T) {
 	t.Parallel()
@@ -56,7 +17,7 @@ func TestDeleteRegistryImageVersion(t *testing.T) {
 		snapshotID = "01900000-0000-7000-8000-000000000002"
 	)
 
-	handler := &registryHandler{}
+	handler := &controlHandler{}
 	handler.deleteRegistryImageVersionFn = func(req *connect.Request[sandboxv1.DeleteRegistryImageVersionRequest]) (*connect.Response[sandboxv1.DeleteRegistryImageVersionResponse], error) {
 		if req.Msg.ImageId != imageID {
 			t.Fatalf("image_id = %q, want %q", req.Msg.ImageId, imageID)
@@ -70,7 +31,7 @@ func TestDeleteRegistryImageVersion(t *testing.T) {
 		}), nil
 	}
 
-	result, err := newRegistryTestClient(t, handler).DeleteRegistryImageVersion(
+	result, err := newControlTestClient(t, handler).DeleteRegistryImageVersion(
 		context.Background(),
 		"  "+imageID+"  ",
 		"  "+snapshotID+"  ",
@@ -111,12 +72,12 @@ func TestDeleteRegistryImageVersionMapsErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			handler := &registryHandler{}
+			handler := &controlHandler{}
 			handler.deleteRegistryImageVersionFn = func(*connect.Request[sandboxv1.DeleteRegistryImageVersionRequest]) (*connect.Response[sandboxv1.DeleteRegistryImageVersionResponse], error) {
 				return nil, connect.NewError(tc.code, errors.New(tc.message))
 			}
 
-			_, err := newRegistryTestClient(t, handler).DeleteRegistryImageVersion(
+			_, err := newControlTestClient(t, handler).DeleteRegistryImageVersion(
 				context.Background(),
 				"01900000-0000-7000-8000-000000000001",
 				"01900000-0000-7000-8000-000000000002",

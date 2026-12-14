@@ -22,7 +22,7 @@ func typedTestSpec() TemplateSpec {
 
 func TestCreateTemplateWithSpec(t *testing.T) {
 	var gotReq *sandboxv1.CreateTemplateRequest
-	handler := &templateHandler{
+	handler := &controlHandler{
 		createTemplateFn: func(req *connect.Request[sandboxv1.CreateTemplateRequest]) (*connect.Response[sandboxv1.CreateTemplateResponse], error) {
 			gotReq = req.Msg
 			return connect.NewResponse(&sandboxv1.CreateTemplateResponse{Template: &sandboxv1.Template{
@@ -33,7 +33,7 @@ func TestCreateTemplateWithSpec(t *testing.T) {
 			}}), nil
 		},
 	}
-	client := newTemplateTestClient(t, handler)
+	client := newControlTestClient(t, handler)
 
 	template, err := client.CreateTemplate(context.Background(),
 		WithWorkspaceID("01900000-0000-7000-8000-0000000000aa"),
@@ -67,7 +67,7 @@ func TestCreateTemplateWithSpec(t *testing.T) {
 func strPtr(value string) *string { return &value }
 
 func TestCreateTemplateWithSpecRejectsLegacyOptions(t *testing.T) {
-	client := newTemplateTestClient(t, &templateHandler{})
+	client := newControlTestClient(t, &controlHandler{})
 	_, err := client.CreateTemplate(context.Background(),
 		WithTemplateName("node-api"),
 		WithTemplateSpec(typedTestSpec()),
@@ -80,13 +80,13 @@ func TestCreateTemplateWithSpecRejectsLegacyOptions(t *testing.T) {
 
 func TestCreateTemplateWithInvalidSpecFailsBeforeRPC(t *testing.T) {
 	rpcCalled := false
-	handler := &templateHandler{
+	handler := &controlHandler{
 		createTemplateFn: func(*connect.Request[sandboxv1.CreateTemplateRequest]) (*connect.Response[sandboxv1.CreateTemplateResponse], error) {
 			rpcCalled = true
 			return nil, connect.NewError(connect.CodeInternal, errors.New("should not be called"))
 		},
 	}
-	client := newTemplateTestClient(t, handler)
+	client := newControlTestClient(t, handler)
 
 	invalid := NewTemplateSpec().Copy("../escape", "relative")
 	_, err := client.CreateTemplate(context.Background(), WithTemplateName("x"), WithTemplateSpec(invalid))
@@ -103,7 +103,7 @@ func TestCreateTemplateWithInvalidSpecFailsBeforeRPC(t *testing.T) {
 }
 
 func TestCreateTemplateServerViolationsAreTyped(t *testing.T) {
-	handler := &templateHandler{
+	handler := &controlHandler{
 		createTemplateFn: func(*connect.Request[sandboxv1.CreateTemplateRequest]) (*connect.Response[sandboxv1.CreateTemplateResponse], error) {
 			rpcErr := connect.NewError(connect.CodeInvalidArgument, errors.New("validation failed"))
 			detail, detailErr := connect.NewErrorDetail(&validate.Violations{Violations: []*validate.Violation{
@@ -129,7 +129,7 @@ func TestCreateTemplateServerViolationsAreTyped(t *testing.T) {
 			return nil, rpcErr
 		},
 	}
-	client := newTemplateTestClient(t, handler)
+	client := newControlTestClient(t, handler)
 
 	_, err := client.CreateTemplate(
 		context.Background(),
@@ -157,7 +157,7 @@ func TestCreateTemplateServerViolationsAreTyped(t *testing.T) {
 
 func TestUpdateTemplateWithSpecReplacesAtomically(t *testing.T) {
 	var gotReq *sandboxv1.UpdateTemplateRequest
-	handler := &templateHandler{
+	handler := &controlHandler{
 		updateTemplateFn: func(req *connect.Request[sandboxv1.UpdateTemplateRequest]) (*connect.Response[sandboxv1.UpdateTemplateResponse], error) {
 			gotReq = req.Msg
 			return connect.NewResponse(&sandboxv1.UpdateTemplateResponse{Template: &sandboxv1.Template{
@@ -165,7 +165,7 @@ func TestUpdateTemplateWithSpecReplacesAtomically(t *testing.T) {
 			}}), nil
 		},
 	}
-	client := newTemplateTestClient(t, handler)
+	client := newControlTestClient(t, handler)
 
 	template := &Template{ID: "01900000-0000-7000-8000-000000000001"}
 	updated, err := client.UpdateTemplate(context.Background(), template, WithTemplateSpec(typedTestSpec()))
@@ -185,7 +185,7 @@ func TestUpdateTemplateWithSpecReplacesAtomically(t *testing.T) {
 
 func TestBuildTemplateAcceptsResourceObjectAndRawID(t *testing.T) {
 	var gotIDs []string
-	handler := &templateHandler{
+	handler := &controlHandler{
 		buildTemplateFn: func(req *connect.Request[sandboxv1.BuildTemplateRequest]) (*connect.Response[sandboxv1.BuildTemplateResponse], error) {
 			gotIDs = append(gotIDs, req.Msg.TemplateId)
 			return connect.NewResponse(&sandboxv1.BuildTemplateResponse{Build: &sandboxv1.TemplateBuild{
@@ -194,7 +194,7 @@ func TestBuildTemplateAcceptsResourceObjectAndRawID(t *testing.T) {
 			}}), nil
 		},
 	}
-	client := newTemplateTestClient(t, handler)
+	client := newControlTestClient(t, handler)
 
 	template := &Template{ID: "01900000-0000-7000-8000-000000000001"}
 	if _, err := client.BuildTemplate(context.Background(), template); err != nil {
@@ -218,7 +218,7 @@ func TestBuildTemplateAcceptsResourceObjectAndRawID(t *testing.T) {
 
 func TestBuildTemplateForwardsBuildEnvDefensively(t *testing.T) {
 	var gotReq *sandboxv1.BuildTemplateRequest
-	handler := &templateHandler{
+	handler := &controlHandler{
 		buildTemplateFn: func(req *connect.Request[sandboxv1.BuildTemplateRequest]) (*connect.Response[sandboxv1.BuildTemplateResponse], error) {
 			gotReq = req.Msg
 			return connect.NewResponse(&sandboxv1.BuildTemplateResponse{Build: &sandboxv1.TemplateBuild{
@@ -226,7 +226,7 @@ func TestBuildTemplateForwardsBuildEnvDefensively(t *testing.T) {
 			}}), nil
 		},
 	}
-	client := newTemplateTestClient(t, handler)
+	client := newControlTestClient(t, handler)
 	env := map[string]string{"NODE_ENV": "production"}
 	option := WithBuildEnv(env)
 	env["NODE_ENV"] = "mutated"
@@ -243,7 +243,7 @@ func TestBuildTemplateForwardsBuildEnvDefensively(t *testing.T) {
 func TestCancelTemplateBuild(t *testing.T) {
 	buildID := "01900000-0000-7000-8000-0000000000bb"
 	var gotID string
-	handler := &templateHandler{
+	handler := &controlHandler{
 		cancelTemplateBuildFn: func(req *connect.Request[sandboxv1.CancelTemplateBuildRequest]) (*connect.Response[sandboxv1.CancelTemplateBuildResponse], error) {
 			gotID = req.Msg.BuildId
 			return connect.NewResponse(&sandboxv1.CancelTemplateBuildResponse{Build: &sandboxv1.TemplateBuild{
@@ -252,7 +252,7 @@ func TestCancelTemplateBuild(t *testing.T) {
 			}}), nil
 		},
 	}
-	client := newTemplateTestClient(t, handler)
+	client := newControlTestClient(t, handler)
 
 	build, err := client.CancelTemplateBuild(context.Background(), &TemplateBuild{ID: buildID})
 	if err != nil {
@@ -268,7 +268,7 @@ func TestCancelTemplateBuild(t *testing.T) {
 
 func TestListActiveTemplateBuilds(t *testing.T) {
 	templateID := "01900000-0000-7000-8000-000000000001"
-	handler := &templateHandler{
+	handler := &controlHandler{
 		listActiveTemplateBuildsFn: func(req *connect.Request[sandboxv1.ListActiveTemplateBuildsRequest]) (*connect.Response[sandboxv1.ListActiveTemplateBuildsResponse], error) {
 			if req.Msg.TemplateId != templateID {
 				t.Fatalf("template ID = %q", req.Msg.TemplateId)
@@ -279,7 +279,7 @@ func TestListActiveTemplateBuilds(t *testing.T) {
 			}}), nil
 		},
 	}
-	client := newTemplateTestClient(t, handler)
+	client := newControlTestClient(t, handler)
 
 	builds, err := client.ListActiveTemplateBuilds(context.Background(), &Template{ID: templateID})
 	if err != nil {
@@ -293,7 +293,7 @@ func TestListActiveTemplateBuilds(t *testing.T) {
 func TestTemplateBuildExposesSpecHashAndImage(t *testing.T) {
 	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	digestRef := "acme/node-api@" + digest
-	handler := &templateHandler{
+	handler := &controlHandler{
 		getTemplateBuildFn: func(req *connect.Request[sandboxv1.GetTemplateBuildRequest]) (*connect.Response[sandboxv1.GetTemplateBuildResponse], error) {
 			return connect.NewResponse(&sandboxv1.GetTemplateBuildResponse{Build: &sandboxv1.TemplateBuild{
 				Id:          req.Msg.BuildId,
@@ -309,7 +309,7 @@ func TestTemplateBuildExposesSpecHashAndImage(t *testing.T) {
 			}}), nil
 		},
 	}
-	client := newTemplateTestClient(t, handler)
+	client := newControlTestClient(t, handler)
 
 	build, err := client.GetTemplateBuild(context.Background(), "01900000-0000-7000-8000-0000000000bb")
 	if err != nil {
@@ -330,7 +330,7 @@ func TestCreateWithImageFromBuildUsesDigestRef(t *testing.T) {
 	digestRef := "acme/node-api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	var gotRef string
 	var gotWorkspaceID string
-	handler := &templateHandler{
+	handler := &controlHandler{
 		createSessionFn: func(req *connect.Request[sandboxv1.CreateSessionRequest]) (*connect.Response[sandboxv1.CreateSessionResponse], error) {
 			gotRef = req.Msg.GetRegistryRef()
 			gotWorkspaceID = req.Msg.GetWorkspaceId()
@@ -339,7 +339,7 @@ func TestCreateWithImageFromBuildUsesDigestRef(t *testing.T) {
 			}}), nil
 		},
 	}
-	client := newTemplateTestClient(t, handler)
+	client := newControlTestClient(t, handler)
 
 	image := &RegistryImage{Name: "node-api", WorkspaceSlug: "acme", DigestRef: digestRef}
 	if _, err := client.Create(context.Background(), WithWorkspaceID("ws-001"), WithImage(image), WithWaitReady(false)); err != nil {
@@ -363,7 +363,7 @@ func TestCreateWithImageFromBuildUsesDigestRef(t *testing.T) {
 // Context cancellation must stop local observation without any remote cancel RPC.
 func TestWaitForTemplateBuildContextCancelStopsLocallyOnly(t *testing.T) {
 	cancelCalled := false
-	handler := &templateHandler{
+	handler := &controlHandler{
 		getTemplateBuildFn: func(req *connect.Request[sandboxv1.GetTemplateBuildRequest]) (*connect.Response[sandboxv1.GetTemplateBuildResponse], error) {
 			return connect.NewResponse(&sandboxv1.GetTemplateBuildResponse{Build: &sandboxv1.TemplateBuild{
 				Id: req.Msg.BuildId, State: sandboxv1.TemplateBuildState_TEMPLATE_BUILD_STATE_BUILDING,
@@ -374,7 +374,7 @@ func TestWaitForTemplateBuildContextCancelStopsLocallyOnly(t *testing.T) {
 			return nil, connect.NewError(connect.CodeInternal, errors.New("unexpected"))
 		},
 	}
-	client := newTemplateTestClient(t, handler)
+	client := newControlTestClient(t, handler)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()

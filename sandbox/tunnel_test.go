@@ -17,6 +17,7 @@ import (
 	"connectrpc.com/connect"
 	sandboxv1 "go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1"
 	"go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1/sandboxv1connect"
+	"pgregory.net/rapid"
 )
 
 type tunnelTestHandler struct {
@@ -533,5 +534,134 @@ func drainStateEvents(events <-chan string) []string {
 		default:
 			return got
 		}
+	}
+}
+
+func Test_jitteredBackoff(t *testing.T) {
+	for _, tt := range loadParityVectors(t).Backoff {
+		got := jitteredBackoff(100*time.Millisecond, 5*time.Second, tt.Attempt)
+		base := time.Duration(tt.Base) * time.Millisecond
+		if got < base*3/4 || got > base*5/4 {
+			t.Errorf("attempt %d: %s outside jitter for %s", tt.Attempt, got, base)
+		}
+	}
+}
+
+func Test_jitteredBackoff_Properties(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		attempt := rapid.IntRange(7, 100000).Draw(t, "attempt")
+		got := jitteredBackoff(100*time.Millisecond, 5*time.Second, attempt)
+		if got < 3750*time.Millisecond || got > 6250*time.Millisecond {
+			t.Fatalf("delay %s", got)
+		}
+	})
+}
+
+func Test_ResilientHostPortTunnel_reconnectLoop(t *testing.T) {
+	tests := []struct {
+		name    string
+		openErr error
+	}{
+		{name: "When_reconnect_fails_after_close_then_should_stay_closed", openErr: context.Canceled},
+		{name: "When_reconnect_succeeds_after_close_then_should_close_late_tunnel"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			session, _ := newTunnelTestSession(t, newTunnelScript(9100), newTunnelScript(9101))
+			first, err := session.ExposeHostPort(t.Context(), "127.0.0.1:1234")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			tunnel := &ResilientHostPortTunnel{
+				ctx: ctx, cancel: cancel, current: first,
+				termCh: make(chan HostPortTunnelTermination, 1),
+				state:  ResilientHostPortTunnelStateOpen,
+			}
+			first.finish(HostPortTunnelTermination{Reason: TunnelTerminationEngineDraining})
+			var next *HostPortTunnel
+			if tt.openErr == nil {
+				next, err = session.ExposeHostPort(t.Context(), "127.0.0.1:1234")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					if got := receiveTermination(t, next.Terminated()); got.Reason != TunnelTerminationSDKClosed {
+						t.Fatalf("late tunnel termination = %+v", got)
+					}
+				}()
+			}
+			var states []string
+			tunnel.OnStateChange(func(event ResilientHostPortTunnelStateEvent) {
+				states = append(states, event.State)
+			})
+			opening, done := make(chan struct{}), make(chan struct{})
+			go func() {
+				defer close(done)
+				tunnel.reconnectLoop(func() (*HostPortTunnel, error) {
+					close(opening)
+					<-tunnel.Terminated()
+					return next, tt.openErr
+				})
+			}()
+			<-opening
+			if err := tunnel.Close(); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("reconnect loop did not exit after close")
+			}
+			if !slices.Equal(states, []string{"reconnecting", "closed"}) {
+				t.Fatalf("states = %v", states)
+			}
+			if addr, port := tunnel.Endpoint(); addr != "127.0.0.1" || port != 9100 || tunnel.State() != ResilientHostPortTunnelStateClosed {
+				t.Fatalf("endpoint = %s:%d, state = %s", addr, port, tunnel.State())
+			}
+		})
+	}
+}
+
+func Test_ResilientHostPortTunnel_emit(t *testing.T) {
+	for _, state := range []string{"reconnecting", "open", "port-changed"} {
+		t.Run("When_closed_during_"+state+"_then_should_notify_closed_last", func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			tunnel := &ResilientHostPortTunnel{ctx: ctx, cancel: cancel, termCh: make(chan HostPortTunnelTermination, 1)}
+			entered, resume, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			tunnel.OnStateChange(func(event ResilientHostPortTunnelStateEvent) {
+				if event.State == "closed" {
+					if err := tunnel.Close(); err != nil {
+						t.Error(err)
+					}
+				}
+				if event.State == state && ctx.Err() == nil {
+					close(entered)
+					<-resume
+				}
+			})
+			var states []string
+			tunnel.OnStateChange(func(event ResilientHostPortTunnelStateEvent) { states = append(states, event.State) })
+			go func() {
+				defer close(done)
+				tunnel.emit(ResilientHostPortTunnelStateEvent{State: state})
+			}()
+			<-entered
+			if err := tunnel.Close(); err != nil {
+				t.Fatal(err)
+			}
+			close(resume)
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("state listener blocked during close")
+			}
+			tunnel.emit(ResilientHostPortTunnelStateEvent{State: state})
+			if !slices.Equal(states, []string{state, "closed"}) {
+				t.Fatalf("states = %v", states)
+			}
+		})
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"pgregory.net/rapid"
 )
 
 func TestFormattingRedactsCredentials(t *testing.T) {
@@ -72,4 +74,14 @@ func TestFormattingRedactsCredentials(t *testing.T) {
 	if got := fmt.Sprint(nilClient, nilSession); got != "<nil> <nil>" {
 		t.Fatalf("nil format = %q", got)
 	}
+}
+
+func Test_secret_Format_Properties(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		token := "private-" + rapid.String().Draw(t, "token")
+		s := newSecret(token)
+		if got := fmt.Sprintf("%v %+v %#v", s, s, s); strings.Contains(got, token) || s.reveal() != token {
+			t.Fatal("secret formatting or storage failed")
+		}
+	})
 }

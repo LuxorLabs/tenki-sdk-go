@@ -112,7 +112,7 @@ func TestRunHandleKillSendsSigkillWithoutWaitingForExit(t *testing.T) {
 		signalSeen:  make(chan struct{}),
 		releaseExit: make(chan struct{}),
 	}
-	client := newStreamTestClient(t, &streamTestHandler{})
+	client := newControlTestClient(t, &controlHandler{})
 	session := newStreamTestSession(client, newGatedKillServer(t, handler))
 	// Always unblock the handler, even if an assertion below fails first —
 	// otherwise its goroutine stays parked on releaseExit for the rest of the
@@ -190,7 +190,7 @@ func TestRunHandleKillAfterExitIsBestEffort(t *testing.T) {
 	t.Parallel()
 
 	handler := &gatedKillHandler{exitWithoutSignal: true}
-	client := newStreamTestClient(t, &streamTestHandler{})
+	client := newControlTestClient(t, &controlHandler{})
 	session := newStreamTestSession(client, newGatedKillServer(t, handler))
 
 	proc, err := session.Command([]string{"true"}).Stream(context.Background())

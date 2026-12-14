@@ -1,6 +1,23 @@
 package sandbox
 
-import "testing"
+import (
+	"math"
+	"testing"
+
+	"pgregory.net/rapid"
+)
+
+func Test_DiskUsage_UsedPercent_Properties(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		used := rapid.Int64Range(0, 1<<42).Draw(t, "used")
+		avail := rapid.Int64Range(1, 1<<42).Draw(t, "available")
+		reserve := rapid.Int64Range(0, 1<<32).Draw(t, "reserve")
+		d := DiskUsage{TotalBytes: used + avail + reserve, FreeBytes: avail + reserve, AvailableBytes: avail}
+		if d.UsedBytes() != used || math.Abs(d.UsedPercent()-100*float64(used)/float64(used+avail)) > 1e-10 {
+			t.Fatalf("disk %+v", d)
+		}
+	})
+}
 
 func TestDiskUsageExhausted(t *testing.T) {
 	t.Parallel()
@@ -23,17 +40,14 @@ func TestDiskUsageExhausted(t *testing.T) {
 			known: true,
 		},
 		{
-			// npm hits ENOSPC while unpacking, prints it as a warning, exits 0,
-			// and frees enough on the way out that the exit-time reading looks
-			// survivable. Only the low-water mark shows the run was defeated.
+
 			name:      "recovered before exit is still exhausted",
 			disk:      DiskUsage{TotalBytes: total, AvailableBytes: 214 << 20, MinAvailableBytes: 0},
 			known:     true,
 			exhausted: true,
 		},
 		{
-			// Allocators give up short of the last byte, so a disk that is full
-			// from the workload's point of view still reports a few MiB free.
+
 			name:      "near-zero floor counts as exhausted",
 			disk:      DiskUsage{TotalBytes: total, AvailableBytes: 4 << 20, MinAvailableBytes: 4 << 20},
 			known:     true,
@@ -66,9 +80,6 @@ func TestDiskUsageUsedBytes(t *testing.T) {
 		t.Fatalf("UsedBytes() on unknown disk = %d, want 0", got)
 	}
 
-	// Real numbers from a 5 GiB sandbox: df reports 1963040768 used and
-	// 2948128768 available, with 285212672 held back as the reserve. Counting
-	// the reserve as used would report 43% where df prints 40%.
 	disk := DiskUsage{
 		TotalBytes:     5196382208,
 		FreeBytes:      2948128768 + 285212672,
@@ -85,8 +96,6 @@ func TestDiskUsageUsedBytes(t *testing.T) {
 func TestDiskUsageOlderGuestWithoutFreeBytes(t *testing.T) {
 	t.Parallel()
 
-	// A guest too old to report FreeBytes must overstate usage rather than
-	// invent headroom, so the reserve counts as used.
 	disk := DiskUsage{TotalBytes: 5 << 30, AvailableBytes: 2 << 30}
 	if got, want := disk.UsedBytes(), int64(3<<30); got != want {
 		t.Fatalf("UsedBytes() = %d, want %d", got, want)

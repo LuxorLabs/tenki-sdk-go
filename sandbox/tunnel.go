@@ -7,6 +7,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -326,19 +327,17 @@ type ResilientHostPortTunnelStateEvent struct {
 type ResilientHostPortTunnel struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
-	session   *Session
-	hostAddr  string
 	options   ResilientHostPortTunnelOptions
 	current   *HostPortTunnel
 	state     ResilientHostPortTunnelState
 	mu        sync.RWMutex
-	termOnce  sync.Once
 	termCh    chan HostPortTunnelTermination
 	termMu    sync.Mutex
 	term      HostPortTunnelTermination
 	done      bool
 	onTerm    []func(HostPortTunnelTermination)
 	stateMu   sync.Mutex
+	pending   []ResilientHostPortTunnelStateEvent
 	listeners []func(ResilientHostPortTunnelStateEvent)
 }
 
@@ -360,16 +359,16 @@ func (s *Session) ExposeHostPortResilient(ctx context.Context, hostAddr string, 
 		return nil, err
 	}
 	tunnel := &ResilientHostPortTunnel{
-		ctx:      childCtx,
-		cancel:   cancel,
-		session:  s,
-		hostAddr: hostAddr,
-		options:  opt,
-		current:  current,
-		state:    ResilientHostPortTunnelStateOpen,
-		termCh:   make(chan HostPortTunnelTermination, 1),
+		ctx:     childCtx,
+		cancel:  cancel,
+		options: opt,
+		current: current,
+		state:   ResilientHostPortTunnelStateOpen,
+		termCh:  make(chan HostPortTunnelTermination, 1),
 	}
-	go tunnel.reconnectLoop()
+	go tunnel.reconnectLoop(func() (*HostPortTunnel, error) {
+		return s.ExposeHostPort(childCtx, hostAddr, opt.HostPortTunnelOptions)
+	})
 	return tunnel, nil
 }
 
@@ -378,10 +377,10 @@ func (s *Session) ResilientHostPortTunnel(ctx context.Context, host string, port
 }
 
 func (t *ResilientHostPortTunnel) Close() error {
+	t.mu.Lock()
 	t.cancel()
-	t.mu.RLock()
 	current := t.current
-	t.mu.RUnlock()
+	t.mu.Unlock()
 	var err error
 	if current != nil {
 		err = current.Close()
@@ -425,7 +424,7 @@ func (t *ResilientHostPortTunnel) OnStateChange(cb func(ResilientHostPortTunnelS
 	t.stateMu.Unlock()
 }
 
-func (t *ResilientHostPortTunnel) reconnectLoop() {
+func (t *ResilientHostPortTunnel) reconnectLoop(open func() (*HostPortTunnel, error)) {
 	attempt := 0
 	for {
 		t.mu.RLock()
@@ -448,7 +447,13 @@ func (t *ResilientHostPortTunnel) reconnectLoop() {
 			} else {
 				delay = jitteredBackoff(t.options.InitialBackoff, t.options.MaxBackoff, attempt)
 			}
-			t.setState(ResilientHostPortTunnelStateReconnecting)
+			t.mu.Lock()
+			if t.ctx.Err() != nil {
+				t.mu.Unlock()
+				return
+			}
+			t.state = ResilientHostPortTunnelStateReconnecting
+			t.mu.Unlock()
 			t.emit(ResilientHostPortTunnelStateEvent{State: "reconnecting", Reason: termination, Attempt: attempt, Delay: delay})
 			timer := time.NewTimer(delay)
 			select {
@@ -457,13 +462,18 @@ func (t *ResilientHostPortTunnel) reconnectLoop() {
 				return
 			case <-timer.C:
 			}
-			next, err := t.session.ExposeHostPort(t.ctx, t.hostAddr, t.options.HostPortTunnelOptions)
+			next, err := open()
 			if err != nil {
 				termination = HostPortTunnelTermination{Reason: TunnelTerminationTransportError, Err: err}
 				continue
 			}
 			attempt = 0
 			t.mu.Lock()
+			if t.ctx.Err() != nil {
+				t.mu.Unlock()
+				_ = next.Close()
+				return
+			}
 			previousPort := t.current.SandboxPort
 			t.current = next
 			t.state = ResilientHostPortTunnelStateOpen
@@ -477,38 +487,51 @@ func (t *ResilientHostPortTunnel) reconnectLoop() {
 	}
 }
 
-func (t *ResilientHostPortTunnel) setState(state ResilientHostPortTunnelState) {
-	t.mu.Lock()
-	t.state = state
-	t.mu.Unlock()
-}
-
 func (t *ResilientHostPortTunnel) finish(termination HostPortTunnelTermination) {
-	t.termOnce.Do(func() {
-		t.setState(ResilientHostPortTunnelStateClosed)
-		// Fan out callbacks so OnTerminated is safe for multiple and late subscribers.
-		t.termMu.Lock()
-		t.term = termination
-		t.done = true
-		listeners := append([]func(HostPortTunnelTermination){}, t.onTerm...)
-		t.onTerm = nil
+	t.termMu.Lock()
+	if t.done {
 		t.termMu.Unlock()
-		t.termCh <- termination
-		close(t.termCh)
-		for _, listener := range listeners {
-			listener(termination)
-		}
-		t.emit(ResilientHostPortTunnelStateEvent{State: "closed", Reason: termination})
-	})
+		return
+	}
+	t.mu.Lock()
+	t.state = ResilientHostPortTunnelStateClosed
+	t.mu.Unlock()
+	t.term = termination
+	t.done = true
+	listeners := t.onTerm
+	t.onTerm = nil
+	t.termCh <- termination
+	close(t.termCh)
+	t.termMu.Unlock()
+	for _, listener := range listeners {
+		listener(termination)
+	}
+	t.emit(ResilientHostPortTunnelStateEvent{State: "closed", Reason: termination})
 }
 
 func (t *ResilientHostPortTunnel) emit(event ResilientHostPortTunnelStateEvent) {
 	t.stateMu.Lock()
-	listeners := append([]func(ResilientHostPortTunnelStateEvent){}, t.listeners...)
-	t.stateMu.Unlock()
-	for _, listener := range listeners {
-		listener(event)
+	if event.State != "closed" && t.ctx.Err() != nil {
+		t.stateMu.Unlock()
+		return
 	}
+	// One dispatcher preserves event order even when a listener calls Close.
+	t.pending = append(t.pending, event)
+	if len(t.pending) > 1 {
+		t.stateMu.Unlock()
+		return
+	}
+	for len(t.pending) > 0 {
+		current := t.pending[0]
+		listeners := slices.Clone(t.listeners)
+		t.stateMu.Unlock()
+		for _, listener := range listeners {
+			listener(current)
+		}
+		t.stateMu.Lock()
+		t.pending = t.pending[1:]
+	}
+	t.stateMu.Unlock()
 }
 
 func shouldReconnectTunnel(reason TunnelTerminationReason) bool {
@@ -519,9 +542,9 @@ func shouldReconnectTunnel(reason TunnelTerminationReason) bool {
 }
 
 func jitteredBackoff(initialBackoff, maxBackoff time.Duration, attempt int) time.Duration {
-	base := initialBackoff * time.Duration(1<<max(0, attempt-1))
-	if base > maxBackoff {
-		base = maxBackoff
+	base := min(initialBackoff, maxBackoff)
+	for i := 1; i < attempt && base > 0 && base < maxBackoff; i++ {
+		base += min(base, maxBackoff-base)
 	}
 	jitter := 0.75 + rand.Float64()*0.5
 	return time.Duration(float64(base) * jitter)

@@ -12,7 +12,7 @@ func TestStreamOnlyKeepsChunksAndOmitsResultOutput(t *testing.T) {
 	for _, discard := range []bool{false, true} {
 		t.Run(map[bool]string{false: "collect", true: "discard"}[discard], func(t *testing.T) {
 			_, endpoint := newDataPlaneRunTestServer(t)
-			client := newStreamTestClient(t, &streamTestHandler{})
+			client := newControlTestClient(t, &controlHandler{})
 			session := newStreamTestSession(client, endpoint)
 			t.Cleanup(session.Release)
 			h, err := session.Command([]string{"test"}, RunOptions{StreamOnly: discard}).Stream(t.Context())

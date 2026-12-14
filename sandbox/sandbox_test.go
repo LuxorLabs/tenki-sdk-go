@@ -2,53 +2,84 @@ package sandbox
 
 import (
 	"context"
-	"errors"
-	"net/http"
-	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
 	sandboxv1 "go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1"
-	"go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1/sandboxv1connect"
+	"pgregory.net/rapid"
 )
 
-type sandboxListHandler struct {
-	sandboxv1connect.UnimplementedSandboxServiceHandler
-
-	listWorkspaceSandboxesFn func(*connect.Request[sandboxv1.ListWorkspaceSandboxesRequest]) (*connect.Response[sandboxv1.ListWorkspaceSandboxesResponse], error)
+func Test_deriveGatewayAddress_Properties(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		host := rapid.StringMatching("[a-z]{1,20}").Draw(t, "host") + ".example"
+		prefix := rapid.SampledFrom([]string{"api.", "app.", ""}).Draw(t, "prefix")
+		if got := deriveGatewayAddress("https://user:private@" + strings.ToUpper(prefix+host) + ":8443/path?token=private"); got != "https://sandbox-gateway."+host+":8443" {
+			t.Fatalf("gateway %q", got)
+		}
+	})
 }
 
-func (h *sandboxListHandler) ListWorkspaceSandboxes(_ context.Context, req *connect.Request[sandboxv1.ListWorkspaceSandboxesRequest]) (*connect.Response[sandboxv1.ListWorkspaceSandboxesResponse], error) {
-	if h.listWorkspaceSandboxesFn != nil {
-		return h.listWorkspaceSandboxesFn(req)
+func Test_deriveGatewayAddress(t *testing.T) {
+	t.Parallel()
+
+	type gatewayCase struct {
+		name    string
+		baseURL string
+		want    string
 	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func newSandboxListTestClient(t *testing.T, h *sandboxListHandler) *Client {
-	t.Helper()
-
-	mux := http.NewServeMux()
-	path, svc := sandboxv1connect.NewSandboxServiceHandler(h)
-	mux.Handle(path, svc)
-
-	server := httptest.NewUnstartedServer(mux)
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	t.Cleanup(server.Close)
-
-	client, err := New(WithAuthToken("tk_test_api_key"), WithBaseURL(server.URL), WithHTTPClient(server.Client()))
-	if err != nil {
-		t.Fatalf("new client: %v", err)
+	tests := []gatewayCase{
+		{
+			name:    "api host maps to sandbox gateway",
+			baseURL: "https://api.tenki.cloud",
+			want:    "https://sandbox-gateway.tenki.cloud",
+		},
+		{
+			name:    "luxor api host maps to sandbox gateway",
+			baseURL: "https://api.luxor.ai",
+			want:    "https://sandbox-gateway.luxor.ai",
+		},
+		{
+			name:    "app host maps to sandbox gateway",
+			baseURL: "https://app.tenki.cloud",
+			want:    "https://sandbox-gateway.tenki.cloud",
+		},
+		{
+			name:    "multi-level host keeps suffix",
+			baseURL: "https://api.staging.example.com",
+			want:    "https://sandbox-gateway.staging.example.com",
+		},
+		{
+			name:    "host keeps scheme and port",
+			baseURL: "https://api.example.com:4443",
+			want:    "https://sandbox-gateway.example.com:4443",
+		},
+		{
+			name:    "non api host still prefixes sandbox gateway",
+			baseURL: "https://tenki.example",
+			want:    "https://sandbox-gateway.tenki.example",
+		},
 	}
-	t.Cleanup(func() { _ = client.Close() })
-	return client
+
+	for _, tt := range loadParityVectors(t).Gateways {
+		tests = append(tests, gatewayCase{tt.Host, tt.URL, "https://" + tt.Host})
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := deriveGatewayAddress(tt.baseURL); got != tt.want {
+				t.Fatalf("deriveGatewayAddress(%q) = %q, want %q", tt.baseURL, got, tt.want)
+			}
+		})
+	}
 }
 
 func TestList(t *testing.T) {
 	t.Parallel()
 
-	h := &sandboxListHandler{}
+	h := &controlHandler{}
 	h.listWorkspaceSandboxesFn = func(req *connect.Request[sandboxv1.ListWorkspaceSandboxesRequest]) (*connect.Response[sandboxv1.ListWorkspaceSandboxesResponse], error) {
 		if req.Msg.GetWorkspaceId() != "" {
 			t.Fatalf("unexpected workspace_id: %q", req.Msg.GetWorkspaceId())
@@ -66,7 +97,7 @@ func TestList(t *testing.T) {
 		}), nil
 	}
 
-	client := newSandboxListTestClient(t, h)
+	client := newControlTestClient(t, h)
 	sessions, err := client.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)
@@ -79,7 +110,7 @@ func TestList(t *testing.T) {
 func TestListSupportsExplicitWorkspaceScopeForServiceCredentials(t *testing.T) {
 	t.Parallel()
 
-	h := &sandboxListHandler{}
+	h := &controlHandler{}
 	h.listWorkspaceSandboxesFn = func(req *connect.Request[sandboxv1.ListWorkspaceSandboxesRequest]) (*connect.Response[sandboxv1.ListWorkspaceSandboxesResponse], error) {
 		if req.Msg.GetWorkspaceId() != "ws-001" {
 			t.Fatalf("unexpected workspace_id: %q", req.Msg.GetWorkspaceId())
@@ -87,7 +118,7 @@ func TestListSupportsExplicitWorkspaceScopeForServiceCredentials(t *testing.T) {
 		return connect.NewResponse(&sandboxv1.ListWorkspaceSandboxesResponse{}), nil
 	}
 
-	client := newSandboxListTestClient(t, h)
+	client := newControlTestClient(t, h)
 	if _, err := client.List(context.Background(), WithWorkspaceID("ws-001")); err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -97,13 +128,13 @@ func TestListIncludeTerminated(t *testing.T) {
 	t.Parallel()
 
 	var got bool
-	h := &sandboxListHandler{}
+	h := &controlHandler{}
 	h.listWorkspaceSandboxesFn = func(req *connect.Request[sandboxv1.ListWorkspaceSandboxesRequest]) (*connect.Response[sandboxv1.ListWorkspaceSandboxesResponse], error) {
 		got = req.Msg.GetIncludeTerminated()
 		return connect.NewResponse(&sandboxv1.ListWorkspaceSandboxesResponse{}), nil
 	}
 
-	client := newSandboxListTestClient(t, h)
+	client := newControlTestClient(t, h)
 	if _, err := client.List(context.Background(), WithIncludeTerminated(true)); err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -115,7 +146,7 @@ func TestListIncludeTerminated(t *testing.T) {
 func TestListOmitsTerminatedByDefault(t *testing.T) {
 	t.Parallel()
 
-	h := &sandboxListHandler{}
+	h := &controlHandler{}
 	h.listWorkspaceSandboxesFn = func(req *connect.Request[sandboxv1.ListWorkspaceSandboxesRequest]) (*connect.Response[sandboxv1.ListWorkspaceSandboxesResponse], error) {
 		if req.Msg.GetIncludeTerminated() {
 			t.Fatal("include_terminated should default to false")
@@ -123,7 +154,7 @@ func TestListOmitsTerminatedByDefault(t *testing.T) {
 		return connect.NewResponse(&sandboxv1.ListWorkspaceSandboxesResponse{}), nil
 	}
 
-	client := newSandboxListTestClient(t, h)
+	client := newControlTestClient(t, h)
 	if _, err := client.List(context.Background()); err != nil {
 		t.Fatalf("List: %v", err)
 	}

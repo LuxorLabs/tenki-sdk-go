@@ -3,112 +3,21 @@ package sandbox
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
 	sandboxv1 "go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1"
-	"go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1/sandboxv1connect"
 )
 
-// volumeHandler implements mock handlers for volume RPCs.
-type volumeHandler struct {
-	sandboxv1connect.UnimplementedSandboxServiceHandler
-	t *testing.T
-
-	createVolumeFn func(*connect.Request[sandboxv1.CreateVolumeRequest]) (*connect.Response[sandboxv1.CreateVolumeResponse], error)
-	getSessionFn   func(*connect.Request[sandboxv1.GetSessionRequest]) (*connect.Response[sandboxv1.GetSessionResponse], error)
-	getVolumeFn    func(*connect.Request[sandboxv1.GetVolumeRequest]) (*connect.Response[sandboxv1.GetVolumeResponse], error)
-	listVolumesFn  func(*connect.Request[sandboxv1.ListVolumesRequest]) (*connect.Response[sandboxv1.ListVolumesResponse], error)
-	deleteVolumeFn func(*connect.Request[sandboxv1.DeleteVolumeRequest]) (*connect.Response[sandboxv1.DeleteVolumeResponse], error)
-	resizeVolumeFn func(*connect.Request[sandboxv1.ResizeVolumeRequest]) (*connect.Response[sandboxv1.ResizeVolumeResponse], error)
-	attachVolumeFn func(*connect.Request[sandboxv1.AttachVolumeRequest]) (*connect.Response[sandboxv1.AttachVolumeResponse], error)
-	detachVolumeFn func(*connect.Request[sandboxv1.DetachVolumeRequest]) (*connect.Response[sandboxv1.DetachVolumeResponse], error)
-}
-
-func (h *volumeHandler) GetSession(_ context.Context, req *connect.Request[sandboxv1.GetSessionRequest]) (*connect.Response[sandboxv1.GetSessionResponse], error) {
-	if h.getSessionFn != nil {
-		return h.getSessionFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *volumeHandler) CreateVolume(_ context.Context, req *connect.Request[sandboxv1.CreateVolumeRequest]) (*connect.Response[sandboxv1.CreateVolumeResponse], error) {
-	if h.createVolumeFn != nil {
-		return h.createVolumeFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *volumeHandler) GetVolume(_ context.Context, req *connect.Request[sandboxv1.GetVolumeRequest]) (*connect.Response[sandboxv1.GetVolumeResponse], error) {
-	if h.getVolumeFn != nil {
-		return h.getVolumeFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *volumeHandler) ListVolumes(_ context.Context, req *connect.Request[sandboxv1.ListVolumesRequest]) (*connect.Response[sandboxv1.ListVolumesResponse], error) {
-	if h.listVolumesFn != nil {
-		return h.listVolumesFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *volumeHandler) DeleteVolume(_ context.Context, req *connect.Request[sandboxv1.DeleteVolumeRequest]) (*connect.Response[sandboxv1.DeleteVolumeResponse], error) {
-	if h.deleteVolumeFn != nil {
-		return h.deleteVolumeFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *volumeHandler) ResizeVolume(_ context.Context, req *connect.Request[sandboxv1.ResizeVolumeRequest]) (*connect.Response[sandboxv1.ResizeVolumeResponse], error) {
-	if h.resizeVolumeFn != nil {
-		return h.resizeVolumeFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *volumeHandler) AttachVolume(_ context.Context, req *connect.Request[sandboxv1.AttachVolumeRequest]) (*connect.Response[sandboxv1.AttachVolumeResponse], error) {
-	if h.attachVolumeFn != nil {
-		return h.attachVolumeFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
-
-func (h *volumeHandler) DetachVolume(_ context.Context, req *connect.Request[sandboxv1.DetachVolumeRequest]) (*connect.Response[sandboxv1.DetachVolumeResponse], error) {
-	if h.detachVolumeFn != nil {
-		return h.detachVolumeFn(req)
-	}
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("not implemented"))
-}
+// controlHandler implements mock handlers for volume RPCs.
 
 // newVolumeTestServer creates an httptest TLS server with the given handler and returns the server + client.
-func newVolumeTestServer(t *testing.T, h *volumeHandler) (*httptest.Server, *Client) {
-	t.Helper()
-	mux := http.NewServeMux()
-	path, svc := sandboxv1connect.NewSandboxServiceHandler(h)
-	mux.Handle(path, svc)
-
-	server := httptest.NewUnstartedServer(mux)
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	t.Cleanup(server.Close)
-
-	client, err := New(WithAuthToken("tk_test_api_key"), WithBaseURL(server.URL), WithHTTPClient(server.Client()))
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-
-	return server, client
-}
 
 func TestCreateVolume(t *testing.T) {
 	t.Parallel()
 
-	h := &volumeHandler{t: t}
+	h := &controlHandler{}
 	h.createVolumeFn = func(req *connect.Request[sandboxv1.CreateVolumeRequest]) (*connect.Response[sandboxv1.CreateVolumeResponse], error) {
 		if req.Msg.GetWorkspaceId() != "" {
 			t.Fatalf("unexpected workspace_id: %q", req.Msg.GetWorkspaceId())
@@ -132,7 +41,7 @@ func TestCreateVolume(t *testing.T) {
 		}), nil
 	}
 
-	_, client := newVolumeTestServer(t, h)
+	client := newControlTestClient(t, h)
 	vol, err := client.CreateVolume(context.Background(),
 		WithVolumeName("my-vol"),
 		WithVolumeSize(10*GB),
@@ -165,7 +74,7 @@ func TestGetVolume(t *testing.T) {
 
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
-		h := &volumeHandler{t: t}
+		h := &controlHandler{}
 		h.getVolumeFn = func(req *connect.Request[sandboxv1.GetVolumeRequest]) (*connect.Response[sandboxv1.GetVolumeResponse], error) {
 			if req.Msg.GetVolumeId() != "vol-001" {
 				t.Fatalf("unexpected volume_id: %q", req.Msg.GetVolumeId())
@@ -183,7 +92,7 @@ func TestGetVolume(t *testing.T) {
 			}), nil
 		}
 
-		_, client := newVolumeTestServer(t, h)
+		client := newControlTestClient(t, h)
 		vol, err := client.GetVolume(context.Background(), "vol-001")
 		if err != nil {
 			t.Fatalf("GetVolume: %v", err)
@@ -198,7 +107,7 @@ func TestGetVolume(t *testing.T) {
 
 	t.Run("in use", func(t *testing.T) {
 		t.Parallel()
-		h := &volumeHandler{t: t}
+		h := &controlHandler{}
 		h.getVolumeFn = func(_ *connect.Request[sandboxv1.GetVolumeRequest]) (*connect.Response[sandboxv1.GetVolumeResponse], error) {
 			return connect.NewResponse(&sandboxv1.GetVolumeResponse{
 				Volume: &sandboxv1.Volume{
@@ -211,7 +120,7 @@ func TestGetVolume(t *testing.T) {
 			}), nil
 		}
 
-		_, client := newVolumeTestServer(t, h)
+		client := newControlTestClient(t, h)
 		vol, err := client.GetVolume(context.Background(), "vol-shared")
 		if err != nil {
 			t.Fatalf("GetVolume: %v", err)
@@ -232,12 +141,12 @@ func TestGetVolume(t *testing.T) {
 
 	t.Run("not found", func(t *testing.T) {
 		t.Parallel()
-		h := &volumeHandler{t: t}
+		h := &controlHandler{}
 		h.getVolumeFn = func(_ *connect.Request[sandboxv1.GetVolumeRequest]) (*connect.Response[sandboxv1.GetVolumeResponse], error) {
 			return nil, connect.NewError(connect.CodeNotFound, errors.New("volume not found"))
 		}
 
-		_, client := newVolumeTestServer(t, h)
+		client := newControlTestClient(t, h)
 		_, err := client.GetVolume(context.Background(), "vol-missing")
 		if !errors.Is(err, ErrVolumeNotFound) {
 			t.Fatalf("expected ErrVolumeNotFound, got %v", err)
@@ -248,7 +157,7 @@ func TestGetVolume(t *testing.T) {
 func TestListVolumes(t *testing.T) {
 	t.Parallel()
 
-	h := &volumeHandler{t: t}
+	h := &controlHandler{}
 	h.listVolumesFn = func(req *connect.Request[sandboxv1.ListVolumesRequest]) (*connect.Response[sandboxv1.ListVolumesResponse], error) {
 		if req.Msg.GetWorkspaceId() != "" {
 			t.Fatalf("unexpected workspace_id: %q", req.Msg.GetWorkspaceId())
@@ -262,7 +171,7 @@ func TestListVolumes(t *testing.T) {
 		}), nil
 	}
 
-	_, client := newVolumeTestServer(t, h)
+	client := newControlTestClient(t, h)
 	vols, err := client.ListVolumes(context.Background())
 	if err != nil {
 		t.Fatalf("ListVolumes: %v", err)
@@ -283,7 +192,7 @@ func TestDeleteVolume(t *testing.T) {
 
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
-		h := &volumeHandler{t: t}
+		h := &controlHandler{}
 		h.deleteVolumeFn = func(req *connect.Request[sandboxv1.DeleteVolumeRequest]) (*connect.Response[sandboxv1.DeleteVolumeResponse], error) {
 			if req.Msg.GetVolumeId() != "vol-001" {
 				t.Fatalf("unexpected volume_id: %q", req.Msg.GetVolumeId())
@@ -291,7 +200,7 @@ func TestDeleteVolume(t *testing.T) {
 			return connect.NewResponse(&sandboxv1.DeleteVolumeResponse{}), nil
 		}
 
-		_, client := newVolumeTestServer(t, h)
+		client := newControlTestClient(t, h)
 		err := client.DeleteVolume(context.Background(), "vol-001")
 		if err != nil {
 			t.Fatalf("DeleteVolume: %v", err)
@@ -300,12 +209,12 @@ func TestDeleteVolume(t *testing.T) {
 
 	t.Run("not found", func(t *testing.T) {
 		t.Parallel()
-		h := &volumeHandler{t: t}
+		h := &controlHandler{}
 		h.deleteVolumeFn = func(_ *connect.Request[sandboxv1.DeleteVolumeRequest]) (*connect.Response[sandboxv1.DeleteVolumeResponse], error) {
 			return nil, connect.NewError(connect.CodeNotFound, errors.New("volume not found"))
 		}
 
-		_, client := newVolumeTestServer(t, h)
+		client := newControlTestClient(t, h)
 		err := client.DeleteVolume(context.Background(), "vol-missing")
 		if !errors.Is(err, ErrVolumeNotFound) {
 			t.Fatalf("expected ErrVolumeNotFound, got %v", err)
@@ -316,7 +225,7 @@ func TestDeleteVolume(t *testing.T) {
 func TestResizeVolume(t *testing.T) {
 	t.Parallel()
 
-	h := &volumeHandler{t: t}
+	h := &controlHandler{}
 	h.resizeVolumeFn = func(req *connect.Request[sandboxv1.ResizeVolumeRequest]) (*connect.Response[sandboxv1.ResizeVolumeResponse], error) {
 		if req.Msg.GetVolumeId() != "vol-001" {
 			t.Fatalf("unexpected volume_id: %q", req.Msg.GetVolumeId())
@@ -337,7 +246,7 @@ func TestResizeVolume(t *testing.T) {
 		}), nil
 	}
 
-	_, client := newVolumeTestServer(t, h)
+	client := newControlTestClient(t, h)
 	vol, err := client.ResizeVolume(context.Background(), "vol-001", 20*GiB)
 	if err != nil {
 		t.Fatalf("ResizeVolume: %v", err)
@@ -352,7 +261,7 @@ func TestAttachVolume(t *testing.T) {
 
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
-		h := &volumeHandler{t: t}
+		h := &controlHandler{}
 		h.attachVolumeFn = func(req *connect.Request[sandboxv1.AttachVolumeRequest]) (*connect.Response[sandboxv1.AttachVolumeResponse], error) {
 			if req.Msg.GetSessionId() != "session-1" {
 				t.Fatalf("unexpected session_id: %q", req.Msg.GetSessionId())
@@ -378,7 +287,7 @@ func TestAttachVolume(t *testing.T) {
 			}), nil
 		}
 
-		_, client := newVolumeTestServer(t, h)
+		client := newControlTestClient(t, h)
 		session := &Session{client: client, ID: "session-1"}
 
 		err := session.AttachVolume(context.Background(), "vol-001", "/data")
@@ -398,7 +307,7 @@ func TestAttachVolume(t *testing.T) {
 
 	t.Run("readonly", func(t *testing.T) {
 		t.Parallel()
-		h := &volumeHandler{t: t}
+		h := &controlHandler{}
 		h.attachVolumeFn = func(req *connect.Request[sandboxv1.AttachVolumeRequest]) (*connect.Response[sandboxv1.AttachVolumeResponse], error) {
 			vol := req.Msg.GetVolume()
 			if !vol.GetReadonly() {
@@ -415,7 +324,7 @@ func TestAttachVolume(t *testing.T) {
 			}), nil
 		}
 
-		_, client := newVolumeTestServer(t, h)
+		client := newControlTestClient(t, h)
 		session := &Session{client: client, ID: "session-1"}
 
 		err := session.AttachVolume(context.Background(), "vol-001", "/ro-data", WithReadOnly())
@@ -434,7 +343,7 @@ func TestAttachVolume(t *testing.T) {
 func TestDetachVolume(t *testing.T) {
 	t.Parallel()
 
-	h := &volumeHandler{t: t}
+	h := &controlHandler{}
 	h.detachVolumeFn = func(req *connect.Request[sandboxv1.DetachVolumeRequest]) (*connect.Response[sandboxv1.DetachVolumeResponse], error) {
 		if req.Msg.GetSessionId() != "session-1" {
 			t.Fatalf("unexpected session_id: %q", req.Msg.GetSessionId())
@@ -459,7 +368,7 @@ func TestDetachVolume(t *testing.T) {
 		}), nil
 	}
 
-	_, client := newVolumeTestServer(t, h)
+	client := newControlTestClient(t, h)
 	session := &Session{
 		client: client,
 		ID:     "session-1",
@@ -484,7 +393,7 @@ func TestDetachVolume(t *testing.T) {
 func TestDetachVolumeForce(t *testing.T) {
 	t.Parallel()
 
-	h := &volumeHandler{t: t}
+	h := &controlHandler{}
 	h.detachVolumeFn = func(req *connect.Request[sandboxv1.DetachVolumeRequest]) (*connect.Response[sandboxv1.DetachVolumeResponse], error) {
 		if !req.Msg.GetForceDetach() {
 			t.Fatal("expected force_detach=true")
@@ -502,7 +411,7 @@ func TestDetachVolumeForce(t *testing.T) {
 		}), nil
 	}
 
-	_, client := newVolumeTestServer(t, h)
+	client := newControlTestClient(t, h)
 	session := &Session{client: client, ID: "session-1"}
 
 	if err := session.DetachVolume(context.Background(), "vol-001", WithForceDetach()); err != nil {
@@ -513,7 +422,7 @@ func TestDetachVolumeForce(t *testing.T) {
 func TestDetachVolumeWaitsPastSyncPending(t *testing.T) {
 	t.Parallel()
 
-	h := &volumeHandler{t: t}
+	h := &controlHandler{}
 	h.detachVolumeFn = func(req *connect.Request[sandboxv1.DetachVolumeRequest]) (*connect.Response[sandboxv1.DetachVolumeResponse], error) {
 		return connect.NewResponse(&sandboxv1.DetachVolumeResponse{}), nil
 	}
@@ -535,7 +444,7 @@ func TestDetachVolumeWaitsPastSyncPending(t *testing.T) {
 		}), nil
 	}
 
-	_, client := newVolumeTestServer(t, h)
+	client := newControlTestClient(t, h)
 	session := &Session{
 		client: client,
 		ID:     "session-1",
@@ -555,7 +464,7 @@ func TestDetachVolumeWaitsPastSyncPending(t *testing.T) {
 func TestDetachVolumeNoWait(t *testing.T) {
 	t.Parallel()
 
-	h := &volumeHandler{t: t}
+	h := &controlHandler{}
 	h.detachVolumeFn = func(req *connect.Request[sandboxv1.DetachVolumeRequest]) (*connect.Response[sandboxv1.DetachVolumeResponse], error) {
 		return connect.NewResponse(&sandboxv1.DetachVolumeResponse{}), nil
 	}
@@ -564,7 +473,7 @@ func TestDetachVolumeNoWait(t *testing.T) {
 		return nil, nil
 	}
 
-	_, client := newVolumeTestServer(t, h)
+	client := newControlTestClient(t, h)
 	session := &Session{client: client, ID: "session-1"}
 
 	if err := session.DetachVolume(context.Background(), "vol-001", WithDetachWaitTimeout(0)); err != nil {
@@ -623,12 +532,29 @@ func TestVolumeErrorMapping(t *testing.T) {
 	}
 }
 
+func TestParseVolumeTime(t *testing.T) {
+	t.Parallel()
+
+	ts := parseVolumeTime("2026-03-09T12:30:45.123456789Z")
+	expected := time.Date(2026, 3, 9, 12, 30, 45, 123456789, time.UTC)
+	if !ts.Equal(expected) {
+		t.Fatalf("expected %v, got %v", expected, ts)
+	}
+
+	if !parseVolumeTime("").IsZero() {
+		t.Fatal("expected zero time for empty string")
+	}
+	if !parseVolumeTime("not-a-date").IsZero() {
+		t.Fatal("expected zero time for invalid string")
+	}
+}
+
 func TestGetVolumeActiveAttachments(t *testing.T) {
 	t.Parallel()
 
 	t.Run("populated when sync_pending", func(t *testing.T) {
 		t.Parallel()
-		h := &volumeHandler{t: t}
+		h := &controlHandler{}
 		h.getVolumeFn = func(_ *connect.Request[sandboxv1.GetVolumeRequest]) (*connect.Response[sandboxv1.GetVolumeResponse], error) {
 			return connect.NewResponse(&sandboxv1.GetVolumeResponse{
 				Volume: &sandboxv1.Volume{
@@ -641,7 +567,7 @@ func TestGetVolumeActiveAttachments(t *testing.T) {
 			}), nil
 		}
 
-		_, client := newVolumeTestServer(t, h)
+		client := newControlTestClient(t, h)
 		vol, err := client.GetVolume(context.Background(), "vol-001")
 		if err != nil {
 			t.Fatalf("GetVolume: %v", err)
@@ -662,7 +588,7 @@ func TestGetVolumeActiveAttachments(t *testing.T) {
 
 	t.Run("empty when no attachments", func(t *testing.T) {
 		t.Parallel()
-		h := &volumeHandler{t: t}
+		h := &controlHandler{}
 		h.getVolumeFn = func(_ *connect.Request[sandboxv1.GetVolumeRequest]) (*connect.Response[sandboxv1.GetVolumeResponse], error) {
 			return connect.NewResponse(&sandboxv1.GetVolumeResponse{
 				Volume: &sandboxv1.Volume{
@@ -672,7 +598,7 @@ func TestGetVolumeActiveAttachments(t *testing.T) {
 			}), nil
 		}
 
-		_, client := newVolumeTestServer(t, h)
+		client := newControlTestClient(t, h)
 		vol, err := client.GetVolume(context.Background(), "vol-002")
 		if err != nil {
 			t.Fatalf("GetVolume: %v", err)
@@ -690,7 +616,7 @@ func TestDeleteVolumeRetriesOnSyncPending(t *testing.T) {
 	t.Parallel()
 
 	var calls int
-	h := &volumeHandler{t: t}
+	h := &controlHandler{}
 	h.deleteVolumeFn = func(_ *connect.Request[sandboxv1.DeleteVolumeRequest]) (*connect.Response[sandboxv1.DeleteVolumeResponse], error) {
 		calls++
 		if calls < 3 {
@@ -699,7 +625,7 @@ func TestDeleteVolumeRetriesOnSyncPending(t *testing.T) {
 		return connect.NewResponse(&sandboxv1.DeleteVolumeResponse{}), nil
 	}
 
-	_, client := newVolumeTestServer(t, h)
+	client := newControlTestClient(t, h)
 	err := client.DeleteVolume(context.Background(), "vol-001")
 	if err != nil {
 		t.Fatalf("DeleteVolume expected success after retries, got: %v", err)
@@ -712,12 +638,12 @@ func TestDeleteVolumeRetriesOnSyncPending(t *testing.T) {
 func TestDeleteVolumeSyncPendingContextCancelled(t *testing.T) {
 	t.Parallel()
 
-	h := &volumeHandler{t: t}
+	h := &controlHandler{}
 	h.deleteVolumeFn = func(_ *connect.Request[sandboxv1.DeleteVolumeRequest]) (*connect.Response[sandboxv1.DeleteVolumeResponse], error) {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("volume sync pending"))
 	}
 
-	_, client := newVolumeTestServer(t, h)
+	client := newControlTestClient(t, h)
 
 	// Context expires during the retry sleep — should propagate the context error.
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
