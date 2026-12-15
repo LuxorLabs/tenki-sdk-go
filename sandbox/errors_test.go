@@ -249,6 +249,28 @@ func TestMapError_InvalidArgumentKeepsSpecificMappings(t *testing.T) {
 	}
 }
 
+func TestMapError_TextDoesNotRepeatConnectCode(t *testing.T) {
+	t.Parallel()
+
+	raw := connect.NewError(connect.CodeInvalidArgument,
+		errors.New("tags[0]: must be at most 32 characters [string.max_len]"))
+	mapped := mapError(raw)
+	if got, want := mapped.Error(), "sandbox: invalid argument: tags[0]: must be at most 32 characters [string.max_len]"; got != want {
+		t.Fatalf("Error() = %q, want %q", got, want)
+	}
+	var connectErr *connect.Error
+	if !errors.Is(mapped, ErrInvalidArgument) || !errors.As(mapped, &connectErr) || connectErr != raw {
+		t.Fatalf("mapped = %v, want ErrInvalidArgument wrapping the connect error", mapped)
+	}
+
+	if got, want := mapError(connect.NewError(connect.CodeUnauthenticated, nil)).Error(), "sandbox: unauthorized"; got != want {
+		t.Fatalf("empty message Error() = %q, want %q", got, want)
+	}
+	if got, want := mapError(connect.NewError(connect.CodeUnauthenticated, errors.New("sandbox: unauthorized"))).Error(), "sandbox: unauthorized"; got != want {
+		t.Fatalf("sentinel message Error() = %q, want %q", got, want)
+	}
+}
+
 func TestMapError_InvalidArgumentProtocolErrorStaysTransport(t *testing.T) {
 	t.Parallel()
 

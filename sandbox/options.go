@@ -951,7 +951,9 @@ func WithMetadata(metadata map[string]string) CreateOption {
 	})
 }
 
-// WithTags sets session or template tags on create/update requests.
+// WithTags sets session or template tags on create/update requests. At most 20 tags; each is
+// trimmed and lowercased, then must be at most 32 characters of a-z, 0-9, '_', ':', '.' or '-',
+// starting with a letter or digit.
 func WithTags(tags ...string) interface {
 	CreateOption
 	TemplateOption

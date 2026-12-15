@@ -494,35 +494,35 @@ func mapError(err error) error {
 
 	switch connectErr.Code() {
 	case connect.CodeUnauthenticated:
-		return fmt.Errorf("%w: %w", ErrUnauthorized, err)
+		return sentinelError(ErrUnauthorized, err)
 	case connect.CodePermissionDenied:
-		return fmt.Errorf("%w: %w", ErrPermissionDenied, err)
+		return sentinelError(ErrPermissionDenied, err)
 	case connect.CodeNotFound:
 		return notFoundError(msg, err)
 	case connect.CodeAlreadyExists:
 		if strings.Contains(msg, "template") {
-			return fmt.Errorf("%w: %w", ErrTemplateExists, err)
+			return sentinelError(ErrTemplateExists, err)
 		}
 		return err
 	case connect.CodeDeadlineExceeded:
-		return fmt.Errorf("%w: %w", ErrCommandTimeout, err)
+		return sentinelError(ErrCommandTimeout, err)
 	case connect.CodeResourceExhausted:
 		if tooLarge := fileTooLargeFromMessage(connectErr.Message(), err); tooLarge != nil {
 			return tooLarge
 		}
 		if strings.Contains(msg, "maximum exposed ports") {
-			return fmt.Errorf("%w: %w", ErrPortLimitExceeded, err)
+			return sentinelError(ErrPortLimitExceeded, err)
 		}
 		if strings.Contains(msg, "volume") {
-			return fmt.Errorf("%w: %w", ErrVolumeLimitExceeded, err)
+			return sentinelError(ErrVolumeLimitExceeded, err)
 		}
 		if strings.Contains(msg, "rate limit") {
-			return fmt.Errorf("%w: %w", ErrRateLimited, err)
+			return sentinelError(ErrRateLimited, err)
 		}
 		if strings.Contains(msg, "capacity") {
-			return fmt.Errorf("%w: %w", ErrCapacityUnavailable, err)
+			return sentinelError(ErrCapacityUnavailable, err)
 		}
-		return fmt.Errorf("%w: %w", ErrQuotaExceeded, err)
+		return sentinelError(ErrQuotaExceeded, err)
 	case connect.CodeFailedPrecondition:
 		return failedPreconditionError(msg, connectErr.Message(), err)
 	case connect.CodeInvalidArgument:
@@ -530,18 +530,18 @@ func mapError(err error) error {
 		if strings.Contains(msg, "protocol error") {
 			return err
 		}
-		return fmt.Errorf("%w: %w", ErrInvalidArgument, err)
+		return sentinelError(ErrInvalidArgument, err)
 	case connect.CodeAborted:
 		if strings.Contains(msg, "cancelled by a detach") {
-			return fmt.Errorf("%w: %w", ErrStorageMountAttachCancelled, err)
+			return sentinelError(ErrStorageMountAttachCancelled, err)
 		}
 		if strings.HasPrefix(msg, "resume failed") {
-			return fmt.Errorf("%w: %w", ErrResumeFailed, err)
+			return sentinelError(ErrResumeFailed, err)
 		}
 		return err
 	case connect.CodeUnavailable:
 		if strings.Contains(msg, "ssh") {
-			return fmt.Errorf("%w: %w", ErrSSHUnavailable, err)
+			return sentinelError(ErrSSHUnavailable, err)
 		}
 		return &UnavailableError{Err: err}
 	default:
@@ -549,41 +549,69 @@ func mapError(err error) error {
 	}
 }
 
+// sentinelError puts err under a typed sentinel. The text names the sentinel and the engine's
+// message once, without the Connect code; errors.Is and errors.As still reach both.
+func sentinelError(sentinel, err error) error {
+	return &typedError{sentinel: sentinel, err: err}
+}
+
+type typedError struct {
+	sentinel error
+	err      error
+}
+
+func (e *typedError) Error() string {
+	connectErr, ok := e.err.(*connect.Error)
+	if !ok {
+		return e.sentinel.Error() + ": " + e.err.Error()
+	}
+	msg := connectErr.Message()
+	if strings.HasPrefix(msg, e.sentinel.Error()) {
+		return msg
+	}
+	if msg == "" {
+		return e.sentinel.Error()
+	}
+	return e.sentinel.Error() + ": " + msg
+}
+
+func (e *typedError) Unwrap() []error { return []error{e.sentinel, e.err} }
+
 // notFoundError picks the typed NotFound error from the engine's message.
 func notFoundError(msg string, err error) error {
 	switch {
 	// Matched as a prefix first: the message ends with caller-chosen policy names.
 	case strings.HasPrefix(msg, "egress polic"):
-		return fmt.Errorf("%w: %w", ErrEgressPolicyNotFound, err)
+		return sentinelError(ErrEgressPolicyNotFound, err)
 	case strings.Contains(msg, "storage connection"):
-		return fmt.Errorf("%w: %w", ErrStorageConnectionNotFound, err)
+		return sentinelError(ErrStorageConnectionNotFound, err)
 	case strings.Contains(msg, "storage mount"):
-		return fmt.Errorf("%w: %w", ErrStorageMountNotFound, err)
+		return sentinelError(ErrStorageMountNotFound, err)
 	case strings.Contains(msg, "template build"):
-		return fmt.Errorf("%w: %w", ErrTemplateBuildNotFound, err)
+		return sentinelError(ErrTemplateBuildNotFound, err)
 	case strings.Contains(msg, "template"):
-		return fmt.Errorf("%w: %w", ErrTemplateNotFound, err)
+		return sentinelError(ErrTemplateNotFound, err)
 	case strings.Contains(msg, "registry image"):
-		return fmt.Errorf("%w: %w", ErrRegistryImageNotFound, err)
+		return sentinelError(ErrRegistryImageNotFound, err)
 	case strings.Contains(msg, "no such file or directory"):
-		return fmt.Errorf("%w: %w", ErrFileNotFound, err)
+		return sentinelError(ErrFileNotFound, err)
 	case strings.Contains(msg, "session"):
-		return fmt.Errorf("%w: %w", ErrSessionNotFound, err)
+		return sentinelError(ErrSessionNotFound, err)
 	case strings.Contains(msg, "snapshot"):
-		return fmt.Errorf("%w: %w", ErrSnapshotNotFound, err)
+		return sentinelError(ErrSnapshotNotFound, err)
 	case strings.Contains(msg, "volume"):
-		return fmt.Errorf("%w: %w", ErrVolumeNotFound, err)
+		return sentinelError(ErrVolumeNotFound, err)
 	case strings.Contains(msg, "artifact"):
-		return fmt.Errorf("%w: %w", ErrSessionExpired, err)
+		return sentinelError(ErrSessionExpired, err)
 	default:
-		return fmt.Errorf("%w: %w", ErrSessionNotFound, err)
+		return sentinelError(ErrSessionNotFound, err)
 	}
 }
 
 // mapWriteError maps errors from write RPCs, the only RPCs whose DATA_LOSS means an incomplete write.
 func mapWriteError(err error) error {
 	if connect.CodeOf(err) == connect.CodeDataLoss {
-		return fmt.Errorf("%w: %w", ErrIncompleteWrite, err)
+		return sentinelError(ErrIncompleteWrite, err)
 	}
 	return mapError(err)
 }
@@ -616,28 +644,28 @@ func gitOperationError(msg string, err error) error {
 func failedPreconditionError(msg, message string, err error) error {
 	switch {
 	case strings.Contains(msg, "disabled by luxor"), strings.Contains(msg, "disabled by tenki"):
-		return fmt.Errorf("%w: %w", ErrStorageConnectionDisabled, err)
+		return sentinelError(ErrStorageConnectionDisabled, err)
 	case strings.Contains(msg, "snapshot not yet durable"):
-		return fmt.Errorf("%w: %w", ErrSnapshotNotDurable, err)
+		return sentinelError(ErrSnapshotNotDurable, err)
 	case strings.Contains(msg, "template build already in progress"), strings.Contains(msg, "build in progress"):
-		return fmt.Errorf("%w: %w", ErrTemplateBuildInProgress, err)
+		return sentinelError(ErrTemplateBuildInProgress, err)
 	case strings.Contains(msg, "terminated"):
-		return fmt.Errorf("%w: %w", ErrSessionTerminated, err)
+		return sentinelError(ErrSessionTerminated, err)
 	case gitFailureRe.MatchString(message):
 		return gitOperationError(message, err)
 	case strings.Contains(msg, "sync_pending"), strings.Contains(msg, "sync pending"):
-		return fmt.Errorf("%w: %w", ErrVolumeSyncPending, err)
+		return sentinelError(ErrVolumeSyncPending, err)
 	case strings.Contains(msg, "volume is attached") || strings.Contains(msg, "volume is in use"):
-		return fmt.Errorf("%w: %w", ErrVolumeInUse, err)
+		return sentinelError(ErrVolumeInUse, err)
 	case strings.Contains(msg, "inbound access is disabled"):
-		return fmt.Errorf("%w: %w", ErrInboundDisabled, err)
+		return sentinelError(ErrInboundDisabled, err)
 	case strings.Contains(msg, "ssh"):
-		return fmt.Errorf("%w: %w", ErrSSHUnavailable, err)
+		return sentinelError(ErrSSHUnavailable, err)
 	case strings.Contains(msg, "already running"):
-		return fmt.Errorf("%w: %w", ErrInvalidState, err)
+		return sentinelError(ErrInvalidState, err)
 	case strings.Contains(msg, "not ready"):
-		return fmt.Errorf("%w: %w", ErrInvalidState, err)
+		return sentinelError(ErrInvalidState, err)
 	default:
-		return fmt.Errorf("%w: %w", ErrInvalidState, err)
+		return sentinelError(ErrInvalidState, err)
 	}
 }
