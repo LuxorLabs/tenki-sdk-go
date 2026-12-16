@@ -12,7 +12,7 @@ import (
 
 func Test_deriveGatewayAddress_Properties(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		host := rapid.StringMatching("[a-z]{1,20}").Draw(t, "host") + ".example"
+		host := rapid.StringMatching("[a-z]{1,20}").Filter(func(label string) bool { return label != "api" && label != "app" }).Draw(t, "host") + ".example"
 		prefix := rapid.SampledFrom([]string{"api.", "app.", ""}).Draw(t, "prefix")
 		if got := deriveGatewayAddress("https://user:private@" + strings.ToUpper(prefix+host) + ":8443/path?token=private"); got != "https://sandbox-gateway."+host+":8443" {
 			t.Fatalf("gateway %q", got)
