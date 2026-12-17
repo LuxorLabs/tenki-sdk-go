@@ -437,3 +437,92 @@ func TestCredentialRenewalReapsCompletedLoops(t *testing.T) {
 		}
 	}
 }
+
+func TestFailedOverSessionRequestsCredentialForNewEndpoint(t *testing.T) {
+	t.Parallel()
+
+	nodeA, endpointA := newReproNode(t, "A", nil)
+	nodeB, endpointB := newReproNode(t, "B", nil)
+	engine := &reproEngine{
+		sessionID: "session-repro",
+		grants:    []credentialGrant{{endpoint: endpointB, credential: "cred-for-node-B"}},
+	}
+	client := newReproClient(t, engine)
+	session := &Session{client: client, ID: "session-repro", State: SessionStateCreating}
+	session.applyDataPlaneResponse(endpointA, &sandboxv1.SessionCredential{
+		Credential: "cred-for-node-A",
+		ExpiresAt:  timestamppb.New(time.Now().Add(time.Hour)),
+	}, sandboxv1.DataPlaneRouteStatus_DATA_PLANE_ROUTE_STATUS_UNSPECIFIED)
+	session.applyDataPlaneResponse(endpointB, nil, sandboxv1.DataPlaneRouteStatus_DATA_PLANE_ROUTE_STATUS_VERIFIED)
+	session.State = SessionStateRunning
+
+	if _, err := session.Stat(context.Background(), "/home/tenki"); err != nil {
+		t.Fatalf("first data-plane call after the failover: %v", err)
+	}
+
+	if got := engine.credentialCalls.Load(); got != 1 {
+		t.Fatalf("CreateSessionCredential calls = %d, want 1", got)
+	}
+	if got := nodeB.credentials(); len(got) == 0 || got[len(got)-1] != "cred-for-node-B" {
+		t.Fatalf("node B credentials = %q, want its own credential", got)
+	}
+	// Node A sees at most its own credential, from the warm probe sent with the early endpoint.
+	for _, got := range nodeA.credentials() {
+		if got == "cred-for-node-B" {
+			t.Fatalf("MISROUTING: node A received the credential minted for node B: %q", nodeA.credentials())
+		}
+	}
+}
+
+func TestHintedEndpointAdoptsUnboundCredentialWithoutRenewal(t *testing.T) {
+	t.Parallel()
+
+	nodeA, endpointA := newReproNode(t, "A", nil)
+	engine := &reproEngine{
+		sessionID: "session-repro",
+		grants:    []credentialGrant{{endpoint: endpointA, credential: "cred-renewed"}},
+	}
+	client := newReproClient(t, engine)
+	session := newReproSession(client, "", "cred-unbound", time.Hour)
+	session.endpointHints().remember(endpointA)
+
+	if _, err := session.Stat(context.Background(), "/home/tenki"); err != nil {
+		t.Fatalf("Stat: %v", err)
+	}
+
+	if got := engine.credentialCalls.Load(); got != 0 {
+		t.Fatalf("CreateSessionCredential calls = %d, want 0", got)
+	}
+	if got := nodeA.credentials(); len(got) == 0 || got[len(got)-1] != "cred-unbound" {
+		t.Fatalf("node A credentials = %q, want the adopted credential", got)
+	}
+}
+
+func TestUnmovedSessionKeepsEarlyCredential(t *testing.T) {
+	t.Parallel()
+
+	nodeA, endpointA := newReproNode(t, "A", nil)
+	engine := &reproEngine{
+		sessionID: "session-repro",
+		grants:    []credentialGrant{{endpoint: endpointA, credential: "cred-renewed"}},
+	}
+	client := newReproClient(t, engine)
+	session := &Session{client: client, ID: "session-repro", State: SessionStateCreating}
+	session.applyDataPlaneResponse(endpointA, &sandboxv1.SessionCredential{
+		Credential: "cred-for-node-A",
+		ExpiresAt:  timestamppb.New(time.Now().Add(time.Hour)),
+	}, sandboxv1.DataPlaneRouteStatus_DATA_PLANE_ROUTE_STATUS_UNSPECIFIED)
+	session.applyDataPlaneResponse(endpointA, nil, sandboxv1.DataPlaneRouteStatus_DATA_PLANE_ROUTE_STATUS_VERIFIED)
+	session.State = SessionStateRunning
+
+	if _, err := session.Stat(context.Background(), "/home/tenki"); err != nil {
+		t.Fatalf("Stat: %v", err)
+	}
+
+	if got := engine.credentialCalls.Load(); got != 0 {
+		t.Fatalf("CreateSessionCredential calls = %d, want 0", got)
+	}
+	if got := nodeA.credentials(); len(got) == 0 || got[len(got)-1] != "cred-for-node-A" {
+		t.Fatalf("node A credentials = %q, want the early credential", got)
+	}
+}

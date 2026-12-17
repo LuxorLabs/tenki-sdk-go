@@ -762,7 +762,8 @@ func (x *TemplateResources) GetDiskSizeGb() int32 {
 
 type TemplateBuildSpec struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// tenki.template.v1 is deprecated; the server normalizes it to luxor.template.v1.
+	// sandbox.template.v1 builds on the base image "sandbox-v2", whose account is sandbox in /home/sandbox.
+	// tenki.template.v1 builds on any other base image.
 	SpecVersion string               `protobuf:"bytes,1,opt,name=spec_version,json=specVersion,proto3" json:"spec_version,omitempty"`
 	Base        *TemplateBase        `protobuf:"bytes,2,opt,name=base,proto3" json:"base,omitempty"`
 	Workdir     string               `protobuf:"bytes,3,opt,name=workdir,proto3" json:"workdir,omitempty"`
@@ -5020,9 +5021,9 @@ const file_tenki_sandbox_v1_template_proto_rawDesc = "" +
 	"\x16memory_mb.aligned_2mib\x12\"memory_mb must be aligned to 2 MiB\x1a\rthis % 2 == 0\x1a\x06\x18\x80\x80 (\x00R\bmemoryMb\x12\x8d\x01\n" +
 	"\fdisk_size_gb\x18\x03 \x01(\x05Bk\xbaHh\xba\x01_\n" +
 	"\x18disk_size_gb.zero_or_min\x12+disk_size_gb must be 0 or between 5 and 100\x1a\x16this == 0 || this >= 5\x1a\x04\x18d(\x00R\n" +
-	"diskSizeGb\"\xe4\x05\n" +
-	"\x11TemplateBuildSpec\x12N\n" +
-	"\fspec_version\x18\x01 \x01(\tB+\xbaH(r&R\x11tenki.template.v1R\x11luxor.template.v1R\vspecVersion\x12:\n" +
+	"diskSizeGb\"\xe6\x05\n" +
+	"\x11TemplateBuildSpec\x12P\n" +
+	"\fspec_version\x18\x01 \x01(\tB-\xbaH*r(R\x11tenki.template.v1R\x13sandbox.template.v1R\vspecVersion\x12:\n" +
 	"\x04base\x18\x02 \x01(\v2\x1e.tenki.sandbox.v1.TemplateBaseB\x06\xbaH\x03\xc8\x01\x01R\x04base\x12+\n" +
 	"\aworkdir\x18\x03 \x01(\tB\x11\xbaH\x0er\f\x18\x80 2\a^$|^/.*R\aworkdir\x12;\n" +
 	"\acontext\x18\x04 \x01(\v2!.tenki.sandbox.v1.TemplateContextR\acontext\x12;\n" +

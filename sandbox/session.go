@@ -802,6 +802,7 @@ func (s *Session) resolveDataPlane(ctx context.Context, verifyServing bool) (san
 	}
 	client := s.dataPlaneClient
 	credential := s.dataPlaneCredential.reveal()
+	credentialEndpoint := s.dataPlaneCredentialEndpoint
 	expiresAt := s.dataPlaneExpiresAt
 	endpoint := s.dataPlaneEndpoint
 	s.dataPlaneMu.RUnlock()
@@ -811,6 +812,7 @@ func (s *Session) resolveDataPlane(ctx context.Context, verifyServing bool) (san
 			s.dataPlaneMu.RLock()
 			client = s.dataPlaneClient
 			endpoint = s.dataPlaneEndpoint
+			credentialEndpoint = s.dataPlaneCredentialEndpoint
 			s.dataPlaneMu.RUnlock()
 		}
 	}
@@ -844,7 +846,8 @@ func (s *Session) resolveDataPlane(ctx context.Context, verifyServing bool) (san
 		}
 		return client, nil
 	}
-	if credential == "" || (!expiresAt.IsZero() && time.Until(expiresAt) <= 10*time.Millisecond) {
+	// A credential bound to another endpoint was issued before the session moved to another host.
+	if credential == "" || credentialEndpoint != endpoint || (!expiresAt.IsZero() && time.Until(expiresAt) <= 10*time.Millisecond) {
 		if err := s.renewDataPlaneCredential(ctx); err != nil {
 			return nil, err
 		}

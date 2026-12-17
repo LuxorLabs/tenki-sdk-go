@@ -165,7 +165,7 @@ func TestOpenRunStreamMapsEarlyServerRejection(t *testing.T) {
 	session := &Session{
 		client: &Client{}, ID: "session-1", dataPlaneClient: dp,
 		dataPlaneEndpoint: server.URL, dataPlaneCredential: newSecret("test"),
-		dataPlaneExpiresAt: time.Now().Add(time.Hour),
+		dataPlaneCredentialEndpoint: server.URL, dataPlaneExpiresAt: time.Now().Add(time.Hour),
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

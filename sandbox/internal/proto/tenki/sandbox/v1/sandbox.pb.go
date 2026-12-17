@@ -3835,8 +3835,10 @@ type SandboxSession struct {
 	NetworkRestrictionReason SessionNetworkRestrictionReason `protobuf:"varint,46,opt,name=network_restriction_reason,json=networkRestrictionReason,proto3,enum=tenki.sandbox.v1.SessionNetworkRestrictionReason" json:"network_restriction_reason,omitempty"`
 	// The caller cannot control this session's guest.
 	GuestControlDenied bool `protobuf:"varint,47,opt,name=guest_control_denied,json=guestControlDenied,proto3" json:"guest_control_denied,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Base image the session's rootfs descends from, such as "sandbox" or "sandbox-v2".
+	BaseImageId   string `protobuf:"bytes,49,opt,name=base_image_id,json=baseImageId,proto3" json:"base_image_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SandboxSession) Reset() {
@@ -4182,6 +4184,13 @@ func (x *SandboxSession) GetGuestControlDenied() bool {
 		return x.GuestControlDenied
 	}
 	return false
+}
+
+func (x *SandboxSession) GetBaseImageId() string {
+	if x != nil {
+		return x.BaseImageId
+	}
+	return ""
 }
 
 type Snapshot struct {
@@ -5096,8 +5105,11 @@ type CreateSessionRequest struct {
 	DisableStorageDefaults bool `protobuf:"varint,44,opt,name=disable_storage_defaults,json=disableStorageDefaults,proto3" json:"disable_storage_defaults,omitempty"`
 	// Workspace default mounts to leave out of this session.
 	ExcludedDefaultMountIds []string `protobuf:"bytes,45,rep,name=excluded_default_mount_ids,json=excludedDefaultMountIds,proto3" json:"excluded_default_mount_ids,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// Base image version to boot: "v1" or "v2". Absent keeps the engine default. Cannot be
+	// combined with snapshot_id, registry_ref or template_spec_id.
+	BaseImageVersion *string `protobuf:"bytes,47,opt,name=base_image_version,json=baseImageVersion,proto3,oneof" json:"base_image_version,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *CreateSessionRequest) Reset() {
@@ -5415,6 +5427,13 @@ func (x *CreateSessionRequest) GetExcludedDefaultMountIds() []string {
 		return x.ExcludedDefaultMountIds
 	}
 	return nil
+}
+
+func (x *CreateSessionRequest) GetBaseImageVersion() string {
+	if x != nil && x.BaseImageVersion != nil {
+		return *x.BaseImageVersion
+	}
+	return ""
 }
 
 type CreateSessionResponse struct {
@@ -19393,7 +19412,7 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\n" +
 	"mount_path\x18\x04 \x01(\tR\tmountPath\x12\x1a\n" +
 	"\breadonly\x18\x05 \x01(\bR\breadonly\x12\x14\n" +
-	"\x05state\x18\x06 \x01(\tR\x05state\"\xb6\x16\n" +
+	"\x05state\x18\x06 \x01(\tR\x05state\"\xda\x16\n" +
 	"\x0eSandboxSession\x12\x18\n" +
 	"\x02id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\x02id\x124\n" +
 	"\x05state\x18\x02 \x01(\x0e2\x1e.tenki.sandbox.v1.SessionStateR\x05state\x12\x1d\n" +
@@ -19446,7 +19465,8 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\x0fegress_policies\x18, \x03(\tR\x0eegressPolicies\x12G\n" +
 	"\fnetwork_mode\x18- \x01(\x0e2$.tenki.sandbox.v1.SessionNetworkModeR\vnetworkMode\x12o\n" +
 	"\x1anetwork_restriction_reason\x18. \x01(\x0e21.tenki.sandbox.v1.SessionNetworkRestrictionReasonR\x18networkRestrictionReason\x120\n" +
-	"\x14guest_control_denied\x18/ \x01(\bR\x12guestControlDenied\x1a;\n" +
+	"\x14guest_control_denied\x18/ \x01(\bR\x12guestControlDenied\x12\"\n" +
+	"\rbase_image_id\x181 \x01(\tR\vbaseImageId\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x0e\n" +
@@ -19594,7 +19614,7 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\x0e_public_egress\"p\n" +
 	"\fPublicEgress\x12/\n" +
 	"\ttcp_ports\x18\x01 \x03(\rB\x12\xbaH\x0f\x92\x01\f\x10@\"\b*\x06\x18\xff\xff\x03(\x01R\btcpPorts\x12/\n" +
-	"\tudp_ports\x18\x02 \x03(\rB\x12\xbaH\x0f\x92\x01\f\x10@\"\b*\x06\x18\xff\xff\x03(\x01R\budpPorts\"\x9b\x18\n" +
+	"\tudp_ports\x18\x02 \x03(\rB\x12\xbaH\x0f\x92\x01\f\x10@\"\b*\x06\x18\xff\xff\x03(\x01R\budpPorts\"\xf4\x18\n" +
 	"\x14CreateSessionRequest\x121\n" +
 	"\x0fsecret_policies\x18( \x03(\tB\b\xbaH\x05\x92\x01\x02\x10@R\x0esecretPolicies\x12P\n" +
 	"\fsecret_files\x18% \x03(\v2#.tenki.sandbox.v1.RuntimeSecretFileB\b\xbaH\x05\x92\x01\x02\x10 R\vsecretFiles\x12\"\n" +
@@ -19644,7 +19664,9 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\x0fegress_policies\x18) \x03(\tB-\xbaH*\x92\x01'\x10\x10\"#r!2\x1f^[A-Za-z_][A-Za-z0-9_-]{0,127}$R\x0eegressPolicies\x12S\n" +
 	"\x0estorage_mounts\x18+ \x03(\v2\".tenki.sandbox.v1.StorageMountSpecB\b\xbaH\x05\x92\x01\x02\x10\x10R\rstorageMounts\x128\n" +
 	"\x18disable_storage_defaults\x18, \x01(\bR\x16disableStorageDefaults\x12L\n" +
-	"\x1aexcluded_default_mount_ids\x18- \x03(\tB\x0f\xbaH\f\x92\x01\t\x10\x10\"\x05r\x03\xb0\x01\x01R\x17excludedDefaultMountIds\x1a;\n" +
+	"\x1aexcluded_default_mount_ids\x18- \x03(\tB\x0f\xbaH\f\x92\x01\t\x10\x10\"\x05r\x03\xb0\x01\x01R\x17excludedDefaultMountIds\x12@\n" +
+	"\x12base_image_version\x18/ \x01(\tB\r\xbaH\n" +
+	"r\bR\x02v1R\x02v2H\x0fR\x10baseImageVersion\x88\x01\x01\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a6\n" +
@@ -19676,7 +19698,8 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\x16_nested_virtualizationB\a\n" +
 	"\x05_tierB\t\n" +
 	"\a_egressB\v\n" +
-	"\t_platformJ\x04\b\x14\x10\x15R\n" +
+	"\t_platformB\x15\n" +
+	"\x13_base_image_versionJ\x04\b\x14\x10\x15R\n" +
 	"project_id\"\x8c\x03\n" +
 	"\x15CreateSessionResponse\x12:\n" +
 	"\asession\x18\x01 \x01(\v2 .tenki.sandbox.v1.SandboxSessionR\asession\x12.\n" +
