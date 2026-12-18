@@ -152,3 +152,24 @@ func TestRestrictedNetworkWarningCode(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, SandboxWarningCodeRestrictedNetwork)
 	}
 }
+
+func Test_Session_apply(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		response *sandboxv1.SandboxSession
+		want     bool
+	}{
+		{"When_server_omits_policy_then_should_default_off", &sandboxv1.SandboxSession{}, false},
+		{"When_session_is_protected_then_should_preserve_policy", &sandboxv1.SandboxSession{ZeroDataRetention: true}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			session := &Session{ZeroDataRetention: !tt.want}
+			session.apply(tt.response)
+			refreshed := &Session{ZeroDataRetention: !tt.want}
+			refreshed.copyFrom(session)
+			if session.ZeroDataRetention != tt.want || refreshed.ZeroDataRetention != tt.want {
+				t.Fatalf("policy after apply and refresh = (%t, %t), want %t", session.ZeroDataRetention, refreshed.ZeroDataRetention, tt.want)
+			}
+		})
+	}
+}

@@ -3842,6 +3842,8 @@ type SandboxSession struct {
 	NetworkRestrictionReason SessionNetworkRestrictionReason `protobuf:"varint,46,opt,name=network_restriction_reason,json=networkRestrictionReason,proto3,enum=tenki.sandbox.v1.SessionNetworkRestrictionReason" json:"network_restriction_reason,omitempty"`
 	// The caller cannot control this session's guest.
 	GuestControlDenied bool `protobuf:"varint,47,opt,name=guest_control_denied,json=guestControlDenied,proto3" json:"guest_control_denied,omitempty"`
+	// Effective policy at creation. Older sessions and servers default to false.
+	ZeroDataRetention bool `protobuf:"varint,48,opt,name=zero_data_retention,json=zeroDataRetention,proto3" json:"zero_data_retention,omitempty"`
 	// Base image the session's rootfs descends from, such as "sandbox" or "sandbox-v2".
 	BaseImageId   string `protobuf:"bytes,49,opt,name=base_image_id,json=baseImageId,proto3" json:"base_image_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -4189,6 +4191,13 @@ func (x *SandboxSession) GetNetworkRestrictionReason() SessionNetworkRestriction
 func (x *SandboxSession) GetGuestControlDenied() bool {
 	if x != nil {
 		return x.GuestControlDenied
+	}
+	return false
+}
+
+func (x *SandboxSession) GetZeroDataRetention() bool {
+	if x != nil {
+		return x.ZeroDataRetention
 	}
 	return false
 }
@@ -19419,7 +19428,7 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\n" +
 	"mount_path\x18\x04 \x01(\tR\tmountPath\x12\x1a\n" +
 	"\breadonly\x18\x05 \x01(\bR\breadonly\x12\x14\n" +
-	"\x05state\x18\x06 \x01(\tR\x05state\"\xda\x16\n" +
+	"\x05state\x18\x06 \x01(\tR\x05state\"\x8a\x17\n" +
 	"\x0eSandboxSession\x12\x18\n" +
 	"\x02id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\x02id\x124\n" +
 	"\x05state\x18\x02 \x01(\x0e2\x1e.tenki.sandbox.v1.SessionStateR\x05state\x12\x1d\n" +
@@ -19472,7 +19481,8 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\x0fegress_policies\x18, \x03(\tR\x0eegressPolicies\x12G\n" +
 	"\fnetwork_mode\x18- \x01(\x0e2$.tenki.sandbox.v1.SessionNetworkModeR\vnetworkMode\x12o\n" +
 	"\x1anetwork_restriction_reason\x18. \x01(\x0e21.tenki.sandbox.v1.SessionNetworkRestrictionReasonR\x18networkRestrictionReason\x120\n" +
-	"\x14guest_control_denied\x18/ \x01(\bR\x12guestControlDenied\x12\"\n" +
+	"\x14guest_control_denied\x18/ \x01(\bR\x12guestControlDenied\x12.\n" +
+	"\x13zero_data_retention\x180 \x01(\bR\x11zeroDataRetention\x12\"\n" +
 	"\rbase_image_id\x181 \x01(\tR\vbaseImageId\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
