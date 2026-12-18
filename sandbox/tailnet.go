@@ -187,7 +187,7 @@ func tailnetExitPolicyProto(value TailnetExitPolicy) (sandboxv1.TailnetExitPolic
 	case "":
 		return sandboxv1.TailnetExitPolicy_TAILNET_EXIT_POLICY_UNSPECIFIED, nil
 	case TailnetExitPolicyLuxorAllowlist, TailnetExitPolicyTenkiAllowlist:
-		return sandboxv1.TailnetExitPolicy_TAILNET_EXIT_POLICY_TENKI_ALLOWLIST, nil
+		return sandboxv1.TailnetExitPolicy_TAILNET_EXIT_POLICY_LUXOR_ALLOWLIST, nil
 	case TailnetExitPolicyExitNodeManaged:
 		return sandboxv1.TailnetExitPolicy_TAILNET_EXIT_POLICY_EXIT_NODE_MANAGED, nil
 	default:

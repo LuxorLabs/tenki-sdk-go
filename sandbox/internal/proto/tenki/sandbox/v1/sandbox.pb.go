@@ -1428,10 +1428,15 @@ func (TailnetPortProtocol) EnumDescriptor() ([]byte, []int) {
 	return file_tenki_sandbox_v1_sandbox_proto_rawDescGZIP(), []int{24}
 }
 
+// buf:lint:ignore ENUM_NO_ALLOW_ALIAS
 type TailnetExitPolicy int32
 
 const (
-	TailnetExitPolicy_TAILNET_EXIT_POLICY_UNSPECIFIED       TailnetExitPolicy = 0
+	TailnetExitPolicy_TAILNET_EXIT_POLICY_UNSPECIFIED     TailnetExitPolicy = 0
+	TailnetExitPolicy_TAILNET_EXIT_POLICY_LUXOR_ALLOWLIST TailnetExitPolicy = 1
+	// Earlier name of TAILNET_EXIT_POLICY_LUXOR_ALLOWLIST, still accepted in JSON requests.
+	//
+	// Deprecated: Marked as deprecated in tenki/sandbox/v1/sandbox.proto.
 	TailnetExitPolicy_TAILNET_EXIT_POLICY_TENKI_ALLOWLIST   TailnetExitPolicy = 1
 	TailnetExitPolicy_TAILNET_EXIT_POLICY_EXIT_NODE_MANAGED TailnetExitPolicy = 2
 )
@@ -1440,11 +1445,13 @@ const (
 var (
 	TailnetExitPolicy_name = map[int32]string{
 		0: "TAILNET_EXIT_POLICY_UNSPECIFIED",
-		1: "TAILNET_EXIT_POLICY_TENKI_ALLOWLIST",
+		1: "TAILNET_EXIT_POLICY_LUXOR_ALLOWLIST",
+		// Duplicate value: 1: "TAILNET_EXIT_POLICY_TENKI_ALLOWLIST",
 		2: "TAILNET_EXIT_POLICY_EXIT_NODE_MANAGED",
 	}
 	TailnetExitPolicy_value = map[string]int32{
 		"TAILNET_EXIT_POLICY_UNSPECIFIED":       0,
+		"TAILNET_EXIT_POLICY_LUXOR_ALLOWLIST":   1,
 		"TAILNET_EXIT_POLICY_TENKI_ALLOWLIST":   1,
 		"TAILNET_EXIT_POLICY_EXIT_NODE_MANAGED": 2,
 	}
@@ -20983,11 +20990,12 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\x13TailnetPortProtocol\x12%\n" +
 	"!TAILNET_PORT_PROTOCOL_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19TAILNET_PORT_PROTOCOL_TCP\x10\x01\x12\x1d\n" +
-	"\x19TAILNET_PORT_PROTOCOL_UDP\x10\x02*\x8c\x01\n" +
+	"\x19TAILNET_PORT_PROTOCOL_UDP\x10\x02*\xbd\x01\n" +
 	"\x11TailnetExitPolicy\x12#\n" +
 	"\x1fTAILNET_EXIT_POLICY_UNSPECIFIED\x10\x00\x12'\n" +
-	"#TAILNET_EXIT_POLICY_TENKI_ALLOWLIST\x10\x01\x12)\n" +
-	"%TAILNET_EXIT_POLICY_EXIT_NODE_MANAGED\x10\x02*\xaf\x01\n" +
+	"#TAILNET_EXIT_POLICY_LUXOR_ALLOWLIST\x10\x01\x12+\n" +
+	"#TAILNET_EXIT_POLICY_TENKI_ALLOWLIST\x10\x01\x1a\x02\b\x01\x12)\n" +
+	"%TAILNET_EXIT_POLICY_EXIT_NODE_MANAGED\x10\x02\x1a\x02\x10\x01*\xaf\x01\n" +
 	"\x1bTailnetEphemeralPausePolicy\x12.\n" +
 	"*TAILNET_EPHEMERAL_PAUSE_POLICY_UNSPECIFIED\x10\x00\x12)\n" +
 	"%TAILNET_EPHEMERAL_PAUSE_POLICY_REJECT\x10\x01\x125\n" +

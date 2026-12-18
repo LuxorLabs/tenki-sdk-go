@@ -172,7 +172,7 @@ func TestTailnetAllowlistPolicyNamesSelectTheSamePolicy(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", policy, err)
 		}
-		if got != sandboxv1.TailnetExitPolicy_TAILNET_EXIT_POLICY_TENKI_ALLOWLIST {
+		if got != sandboxv1.TailnetExitPolicy_TAILNET_EXIT_POLICY_LUXOR_ALLOWLIST {
 			t.Fatalf("%s = %s", policy, got)
 		}
 	}
