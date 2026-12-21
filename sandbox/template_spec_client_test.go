@@ -144,7 +144,7 @@ func TestCreateTemplateServerViolationsAreTyped(t *testing.T) {
 	if len(validationErr.Violations) != 2 {
 		t.Fatalf("expected both violations, got %v", validationErr.Violations)
 	}
-	if validationErr.Violations[0].Field != "builder_spec.steps[0].run" {
+	if validationErr.Violations[0].Field != "builderSpec.steps[0].run" {
 		t.Fatalf("field path = %q", validationErr.Violations[0].Field)
 	}
 	if validationErr.Violations[0].Rule != "template_run_step.command_or_argv" {
@@ -152,6 +152,9 @@ func TestCreateTemplateServerViolationsAreTyped(t *testing.T) {
 	}
 	if !errors.Is(err, ErrTemplateSpecInvalid) {
 		t.Fatalf("expected ErrTemplateSpecInvalid sentinel, got %v", err)
+	}
+	if !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("expected the ErrInvalidArgument sentinel too, got %v", err)
 	}
 }
 

@@ -142,6 +142,11 @@ func prewarmControlPlaneConnection(httpClient *http.Client, baseURL string) {
 	_ = resp.Body.Close()
 }
 
+// RegistryCredentials returns the client for workspace registry credentials.
+func (c *Client) RegistryCredentials() *RegistryCredentialClient {
+	return &RegistryCredentialClient{client: c}
+}
+
 // Close closes idle HTTP connections held by the underlying transport.
 func (c *Client) Close() error {
 	if c == nil {
@@ -207,14 +212,21 @@ func (c *Client) create(ctx context.Context, credentials *[]InjectionCredentialI
 	if err := ValidateCreateResources(cfg.cpuCores, cfg.memoryMB, cfg.diskSizeGB); err != nil {
 		return nil, metadata, err
 	}
+	containerImageRef := ""
+	if cfg.containerImage != nil {
+		if cfg.containerImage.ref == "" {
+			return nil, metadata, errors.New("sandbox: container image ref is required")
+		}
+		containerImageRef = cfg.containerImage.ref
+	}
 	sourceCount := 0
-	for _, source := range []string{cfg.image, cfg.snapshotID, cfg.templateSpecID} {
+	for _, source := range []string{cfg.image, cfg.snapshotID, cfg.templateSpecID, containerImageRef} {
 		if source != "" {
 			sourceCount++
 		}
 	}
 	if sourceCount > 1 {
-		return nil, metadata, errors.New("sandbox: only one of image, snapshot, or template spec may be set")
+		return nil, metadata, errors.New("sandbox: only one of image, container image, snapshot, or template spec may be set")
 	}
 	req := &sandboxv1.CreateSessionRequest{
 		OwnerType:         defaultCreateOwnerType,
@@ -312,7 +324,7 @@ func (c *Client) create(ctx context.Context, credentials *[]InjectionCredentialI
 	if cfg.sticky {
 		req.Sticky = true
 	}
-	hasSource := cfg.image != "" || cfg.snapshotID != "" || cfg.templateSpecID != ""
+	hasSource := cfg.image != "" || cfg.snapshotID != "" || cfg.templateSpecID != "" || containerImageRef != ""
 	if cfg.cpuCores != nil && (!hasSource || cfg.cpuCoresSet) {
 		req.CpuCores = cfg.cpuCores
 	}
@@ -328,6 +340,11 @@ func (c *Client) create(ctx context.Context, credentials *[]InjectionCredentialI
 		req.SnapshotId = &cfg.snapshotID
 	} else if cfg.templateSpecID != "" {
 		req.TemplateSpecId = &cfg.templateSpecID
+	} else if cfg.containerImage != nil {
+		// The SDK waits on the build itself, so the create RPC never stays open for the whole build.
+		req.ContainerImage = &sandboxv1.CreateSessionContainerImage{
+			Ref: cfg.containerImage.ref, CredentialId: cfg.containerImage.options.Credential, FailIfNotReady: true,
+		}
 	}
 	if workspaceID := strings.TrimSpace(cfg.workspaceID); workspaceID != "" {
 		req.WorkspaceId = &workspaceID
@@ -344,35 +361,33 @@ func (c *Client) create(ctx context.Context, credentials *[]InjectionCredentialI
 		req.Tailnet = tailnet
 	}
 
-	createCtx := ctx
 	waitTimeout := effectiveCreateWaitTimeout(cfg)
-	if cfg.waitReady || cfg.waitForRuntime {
+	buildCtx := ctx
+	if cfg.containerImage != nil && cfg.waitTimeoutSet && waitTimeout > 0 {
 		var cancel context.CancelFunc
-		createCtx, cancel = c.heldCreateContext(ctx, waitTimeout)
+		buildCtx, cancel = context.WithTimeout(ctx, waitTimeout)
 		defer cancel()
 	}
 	var created *sandboxv1.CreateSessionResponse
-	if credentials == nil {
-		resp, err := c.createSessionRequest(createCtx, req)
-		if err != nil {
-			return nil, metadata, mapCreateSessionError(ctx, c, cfg.publicEgress, err)
+	for attempt := 1; ; attempt++ {
+		var err error
+		created, metadata, err = c.sendCreateSession(ctx, req, credentials, cfg.waitReady || cfg.waitForRuntime, waitTimeout)
+		if err == nil {
+			break
 		}
-		created = resp.Msg
-	} else {
-		inputs := make([]*sandboxv1.SessionInjectionCredentialInput, 0, len(*credentials))
-		for _, input := range *credentials {
-			inputs = append(inputs, input.toProto())
+		if buildID := containerImageBuildToAwait(cfg.containerImage, attempt, err); buildID != "" {
+			waitCtx, cancel := context.WithTimeout(buildCtx, containerImageBuildWaitTimeout)
+			_, waitErr := c.waitForTemplateBuild(waitCtx, buildID, cfg.containerImage.options.OnBuildEvent)
+			cancel()
+			if waitErr != nil {
+				return nil, metadata, waitErr
+			}
+			continue
 		}
-		resp, err := c.sandbox.CreateSessionWithInjectionCredentials(createCtx, connect.NewRequest(&sandboxv1.CreateSessionWithInjectionCredentialsRequest{
-			Session: req, Credentials: inputs,
-		}))
-		if err != nil {
-			return nil, metadata, mapCreateSessionError(ctx, c, cfg.publicEgress, safeInjectionError(err, c))
+		if credentials != nil {
+			err = safeInjectionError(err, c)
 		}
-		created = resp.Msg.GetCreated()
-		for _, item := range resp.Msg.GetCredentials() {
-			metadata = append(metadata, injectionMetadata(item))
-		}
+		return nil, metadata, mapCreateSessionError(ctx, c, cfg.publicEgress, err)
 	}
 	if err := c.checkTailnetExposure(ctx, req, created); err != nil {
 		return nil, metadata, err
@@ -402,6 +417,52 @@ func (c *Client) create(ctx context.Context, credentials *[]InjectionCredentialI
 		return nil, metadata, &WaitReadyFailedError{Session: sess, Err: err}
 	}
 	return sess, metadata, nil
+}
+
+// sendCreateSession bounds each attempt separately, so a create retried after a
+// long image build gets a fresh deadline.
+func (c *Client) sendCreateSession(
+	ctx context.Context, req *sandboxv1.CreateSessionRequest, credentials *[]InjectionCredentialInput, held bool, waitTimeout time.Duration,
+) (*sandboxv1.CreateSessionResponse, []InjectionCredentialMetadata, error) {
+	if held {
+		var cancel context.CancelFunc
+		ctx, cancel = c.heldCreateContext(ctx, waitTimeout)
+		defer cancel()
+	}
+	if credentials == nil {
+		resp, err := c.createSessionRequest(ctx, req)
+		if err != nil {
+			return nil, nil, err
+		}
+		return resp.Msg, nil, nil
+	}
+	inputs := make([]*sandboxv1.SessionInjectionCredentialInput, 0, len(*credentials))
+	for _, input := range *credentials {
+		inputs = append(inputs, input.toProto())
+	}
+	resp, err := c.sandbox.CreateSessionWithInjectionCredentials(ctx, connect.NewRequest(&sandboxv1.CreateSessionWithInjectionCredentialsRequest{
+		Session: req, Credentials: inputs,
+	}))
+	if err != nil {
+		return nil, nil, err
+	}
+	metadata := make([]InjectionCredentialMetadata, 0, len(resp.Msg.GetCredentials()))
+	for _, item := range resp.Msg.GetCredentials() {
+		metadata = append(metadata, injectionMetadata(item))
+	}
+	return resp.Msg.GetCreated(), metadata, nil
+}
+
+// A prepared image can expire between the build finishing and the retried create.
+const containerImageCreateAttempts = 3
+const containerImageBuildWaitTimeout = time.Hour
+
+// containerImageBuildToAwait returns the image build a waiting create follows before retrying, or "".
+func containerImageBuildToAwait(image *createContainerImage, attempt int, err error) string {
+	if image == nil || image.options.FailIfNotReady || attempt >= containerImageCreateAttempts {
+		return ""
+	}
+	return imageNotReadyBuildID(err)
 }
 
 func (c *Client) checkTailnetExposure(ctx context.Context, req *sandboxv1.CreateSessionRequest, resp *sandboxv1.CreateSessionResponse) error {
@@ -455,7 +516,8 @@ func mapCreateSessionError(ctx context.Context, client *Client, public *PublicEg
 		}
 	}
 	switch err.(type) {
-	case interface{ Unwrap() []error }, *GitOperationFailedError, *FileTooLargeError, *CapabilityUnavailableError:
+	case interface{ Unwrap() []error }, *GitOperationFailedError, *FileTooLargeError, *CapabilityUnavailableError,
+		*ContainerImageNotReadyError, *ContainerImageError:
 		return err
 	default:
 		return mapError(err)

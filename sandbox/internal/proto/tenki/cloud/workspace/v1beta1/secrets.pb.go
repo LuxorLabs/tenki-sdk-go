@@ -29,6 +29,8 @@ const (
 	SecretScope_SECRET_SCOPE_UNSPECIFIED SecretScope = 0
 	// Read only by sandbox storage connections on the host; never sent to CI jobs or sandbox guests.
 	SecretScope_SECRET_SCOPE_S3_STORAGE SecretScope = 1
+	// Read only by container image builds through a sandbox registry credential; never sent to CI jobs or sandbox guests.
+	SecretScope_SECRET_SCOPE_CONTAINER_REGISTRY SecretScope = 2
 )
 
 // Enum value maps for SecretScope.
@@ -36,10 +38,12 @@ var (
 	SecretScope_name = map[int32]string{
 		0: "SECRET_SCOPE_UNSPECIFIED",
 		1: "SECRET_SCOPE_S3_STORAGE",
+		2: "SECRET_SCOPE_CONTAINER_REGISTRY",
 	}
 	SecretScope_value = map[string]int32{
-		"SECRET_SCOPE_UNSPECIFIED": 0,
-		"SECRET_SCOPE_S3_STORAGE":  1,
+		"SECRET_SCOPE_UNSPECIFIED":        0,
+		"SECRET_SCOPE_S3_STORAGE":         1,
+		"SECRET_SCOPE_CONTAINER_REGISTRY": 2,
 	}
 )
 
@@ -3009,10 +3013,11 @@ const file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDesc = "" +
 	"\x06header\x18\x04 \x01(\tR\x06header\x12'\n" +
 	"\x0fquery_parameter\x18\x05 \x01(\tR\x0equeryParameter\x12!\n" +
 	"\fjson_pointer\x18\x06 \x01(\tR\vjsonPointer\x12\x18\n" +
-	"\asecrets\x18\a \x03(\tR\asecrets*H\n" +
+	"\asecrets\x18\a \x03(\tR\asecrets*m\n" +
 	"\vSecretScope\x12\x1c\n" +
 	"\x18SECRET_SCOPE_UNSPECIFIED\x10\x00\x12\x1b\n" +
-	"\x17SECRET_SCOPE_S3_STORAGE\x10\x01*\x80\x01\n" +
+	"\x17SECRET_SCOPE_S3_STORAGE\x10\x01\x12#\n" +
+	"\x1fSECRET_SCOPE_CONTAINER_REGISTRY\x10\x02*\x80\x01\n" +
 	"\x12SecretAvailability\x12#\n" +
 	"\x1fSECRET_AVAILABILITY_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dSECRET_AVAILABILITY_WORKSPACE\x10\x01\x12\"\n" +

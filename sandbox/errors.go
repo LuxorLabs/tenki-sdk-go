@@ -56,6 +56,10 @@ var (
 	ErrInvalidArgument         = errors.New("sandbox: invalid argument")
 	ErrUnavailable             = errors.New("sandbox: service unavailable")
 	ErrIncompleteWrite         = errors.New("sandbox: write incomplete")
+	// ErrRegistryCredentialNotFound means the registry credential does not exist or belongs to another workspace.
+	ErrRegistryCredentialNotFound = errors.New("sandbox: registry credential not found")
+	// ErrRegistryCredentialRoleUnavailable means the deployment does not support AWS role registry credentials.
+	ErrRegistryCredentialRoleUnavailable = errors.New("sandbox: AWS role registry credentials are not available")
 )
 
 var (
@@ -66,6 +70,112 @@ var (
 	// ErrStorageConnectionDisabled means Luxor disabled the storage connection; contact support to restore it.
 	ErrStorageConnectionDisabled = errors.New("sandbox: storage connection disabled by Luxor")
 )
+
+// Container image failures; a *ContainerImageError matches one of these and ErrTemplateBuildFailed.
+var (
+	ErrContainerImageUnsupported = errors.New("sandbox: container image not supported")
+	ErrContainerImageTooLarge    = errors.New("sandbox: container image too large")
+	ErrContainerImagePullFailed  = errors.New("sandbox: container image pull failed")
+)
+
+// Same table as CONTAINER_IMAGE_ERRORS in errors.ts and _CONTAINER_IMAGE_ERRORS in errors.py.
+var containerImageErrorKinds = map[string]error{
+	"IMAGE_NO_SHELL":                      ErrContainerImageUnsupported,
+	"IMAGE_PLATFORM_UNSUPPORTED":          ErrContainerImageUnsupported,
+	"IMAGE_MANIFEST_UNSUPPORTED":          ErrContainerImageUnsupported,
+	"IMAGE_LAYER_INVALID":                 ErrContainerImageUnsupported,
+	"IMAGE_TOO_LARGE":                     ErrContainerImageTooLarge,
+	"IMAGE_DISK_TOO_SMALL":                ErrContainerImageTooLarge,
+	"IMAGE_PULL_FAILED":                   ErrContainerImagePullFailed,
+	"IMAGE_NOT_FOUND":                     ErrContainerImagePullFailed,
+	"IMAGE_UNAUTHORIZED":                  ErrContainerImagePullFailed,
+	"IMAGE_REGISTRY_CREDENTIAL_MISSING":   ErrContainerImagePullFailed,
+	"IMAGE_REGISTRY_CREDENTIAL_AMBIGUOUS": ErrContainerImagePullFailed,
+	"IMAGE_REGISTRY_AUTH_FAILED":          ErrContainerImagePullFailed,
+	"IMAGE_REGISTRY_BLOCKED":              ErrContainerImagePullFailed,
+	"IMAGE_DIGEST_MISMATCH":               ErrContainerImagePullFailed,
+}
+
+var containerImageCodeRe = regexp.MustCompile(`^(IMAGE_[A-Z_]+): `)
+
+// ContainerImageError is a container image base that failed to resolve, pull or convert.
+// Build is nil when BuildTemplate rejected the image before a build started; otherwise
+// the error also unwraps to *TemplateBuildFailedError.
+type ContainerImageError struct {
+	// Code is the server's IMAGE_* failure code.
+	Code    string
+	Message string
+	Build   *TemplateBuild
+	kind    error
+	err     error
+}
+
+func (e *ContainerImageError) Error() string { return e.kind.Error() + ": " + e.Message }
+
+func (e *ContainerImageError) Unwrap() error { return e.err }
+
+func (e *ContainerImageError) Is(target error) bool {
+	return target == e.kind || target == ErrTemplateBuildFailed
+}
+
+// templateBuildFailedError is the error a FAILED build returns.
+func templateBuildFailedError(build *TemplateBuild) error {
+	failed := &TemplateBuildFailedError{Build: build}
+	if build.Failure == nil {
+		return failed
+	}
+	kind, ok := containerImageErrorKinds[build.Failure.Code]
+	if !ok {
+		return failed
+	}
+	return &ContainerImageError{Code: build.Failure.Code, Message: build.Failure.Message, Build: build, kind: kind, err: failed}
+}
+
+// ErrContainerImageNotReady matches a *ContainerImageNotReadyError.
+var ErrContainerImageNotReady = errors.New("sandbox: container image not ready")
+
+// Same pattern as IMAGE_NOT_READY in errors.ts and _IMAGE_NOT_READY in errors.py.
+var imageNotReadyRe = regexp.MustCompile(`^IMAGE_NOT_READY: .*template build ([0-9a-f-]{36})`)
+
+// ContainerImageNotReadyError is a create from a container image that is still
+// being prepared; BuildID is the template build to follow before retrying the create.
+type ContainerImageNotReadyError struct {
+	BuildID string
+	Message string
+	err     error
+}
+
+func (e *ContainerImageNotReadyError) Error() string { return e.Message }
+
+func (e *ContainerImageNotReadyError) Unwrap() error { return e.err }
+
+func (e *ContainerImageNotReadyError) Is(target error) bool {
+	return target == ErrContainerImageNotReady
+}
+
+// imageNotReadyBuildID returns the build a create that answered IMAGE_NOT_READY waits on, or "".
+func imageNotReadyBuildID(err error) string {
+	var connectErr *connect.Error
+	if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeFailedPrecondition {
+		return ""
+	}
+	if m := imageNotReadyRe.FindStringSubmatch(connectErr.Message()); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+func containerImageRPCError(message string, err error) error {
+	m := containerImageCodeRe.FindStringSubmatch(message)
+	if m == nil {
+		return nil
+	}
+	kind, ok := containerImageErrorKinds[m[1]]
+	if !ok {
+		return nil
+	}
+	return &ContainerImageError{Code: m[1], Message: message, kind: kind, err: err}
+}
 
 // UnavailableError is a transient Unavailable rejection that satisfies errors.Is(err, ErrUnavailable).
 type UnavailableError struct {
@@ -408,8 +518,7 @@ var (
 	terminalGitRe  = regexp.MustCompile(`(?i)Authentication failed|could not read Username|terminal prompts disabled|Repository not found|fatal: repository .* not found|Permission denied|\b403\b|invalid credentials|pathspec|did not match any`)
 )
 
-// mapTemplateSpecError surfaces server-side protovalidate violations on
-// template submissions as one typed error carrying every violation.
+// mapTemplateSpecError surfaces a typed error only when every violation belongs to the spec.
 func mapTemplateSpecError(err error) error {
 	if validationErr := templateSpecViolationsFromError(err); validationErr != nil {
 		return validationErr
@@ -433,6 +542,21 @@ func templateSpecViolationsFromError(err error) *TemplateSpecValidationError {
 			continue
 		}
 		for _, violation := range protoViolations.GetViolations() {
+			path := violation.GetField().GetElements()
+			if len(path) == 0 {
+				return nil
+			}
+			switch path[0].GetFieldName() {
+			case "builder_spec", "builderSpec", "base", "container_image", "containerImage", "spec_version", "specVersion",
+				"workdir", "context", "build", "steps", "runtime", "user":
+			case "resources":
+				// TemplateBuildSpec.resources is field 8. Legacy create/update resources is field 7.
+				if path[0].GetFieldNumber() != 8 {
+					return nil
+				}
+			default:
+				return nil
+			}
 			violations = append(violations, TemplateSpecViolation{
 				Field:   validateFieldPathString(violation.GetField()),
 				Rule:    violation.GetRuleId(),
@@ -456,7 +580,7 @@ func validateFieldPathString(path *validate.FieldPath) string {
 			if builder.Len() > 0 {
 				builder.WriteByte('.')
 			}
-			builder.WriteString(name)
+			builder.WriteString(lowerCamelFieldName(name))
 		}
 		switch subscript := element.GetSubscript().(type) {
 		case *validate.FieldPathElement_Index:
@@ -470,6 +594,24 @@ func validateFieldPathString(path *validate.FieldPath) string {
 		case *validate.FieldPathElement_BoolKey:
 			fmt.Fprintf(&builder, "[%t]", subscript.BoolKey)
 		}
+	}
+	return builder.String()
+}
+
+// lowerCamelFieldName spells a proto field name as the spec JSON and client-side violations do: container_image is
+// containerImage.
+func lowerCamelFieldName(name string) string {
+	head, rest, found := strings.Cut(name, "_")
+	if !found {
+		return name
+	}
+	var builder strings.Builder
+	builder.WriteString(head)
+	for _, part := range strings.Split(rest, "_") {
+		if part == "" {
+			continue
+		}
+		builder.WriteString(strings.ToUpper(part[:1]) + part[1:])
 	}
 	return builder.String()
 }
@@ -524,6 +666,12 @@ func mapError(err error) error {
 		}
 		return sentinelError(ErrQuotaExceeded, err)
 	case connect.CodeFailedPrecondition:
+		if buildID := imageNotReadyBuildID(err); buildID != "" {
+			return &ContainerImageNotReadyError{BuildID: buildID, Message: connectErr.Message(), err: err}
+		}
+		if imageErr := containerImageRPCError(connectErr.Message(), err); imageErr != nil {
+			return imageErr
+		}
 		return failedPreconditionError(msg, connectErr.Message(), err)
 	case connect.CodeInvalidArgument:
 		// connect-go codes a GOAWAY-cut stream "protocol error: incomplete envelope"; that is transport, not a bad argument.
@@ -593,6 +741,8 @@ func notFoundError(msg string, err error) error {
 		return sentinelError(ErrTemplateNotFound, err)
 	case strings.Contains(msg, "registry image"):
 		return sentinelError(ErrRegistryImageNotFound, err)
+	case strings.Contains(msg, "registry credential"):
+		return sentinelError(ErrRegistryCredentialNotFound, err)
 	case strings.Contains(msg, "no such file or directory"):
 		return sentinelError(ErrFileNotFound, err)
 	case strings.Contains(msg, "session"):
@@ -659,6 +809,8 @@ func failedPreconditionError(msg, message string, err error) error {
 		return sentinelError(ErrVolumeInUse, err)
 	case strings.Contains(msg, "inbound access is disabled"):
 		return sentinelError(ErrInboundDisabled, err)
+	case strings.Contains(msg, "role registry credentials are not available"):
+		return sentinelError(ErrRegistryCredentialRoleUnavailable, err)
 	case strings.Contains(msg, "ssh"):
 		return sentinelError(ErrSSHUnavailable, err)
 	case strings.Contains(msg, "already running"):

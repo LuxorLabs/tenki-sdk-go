@@ -336,7 +336,6 @@ func TestTemplateSpecValidateCollectsAllViolations(t *testing.T) {
 	}
 
 	wantFields := []string{
-		"steps[0].copy",      // copy requires a Git context
 		"steps[0].copy.src",  // src traverses above the context
 		"steps[0].copy.dest", // dest must be absolute
 		"runtime.readyWhen",  // build runtime requires readiness

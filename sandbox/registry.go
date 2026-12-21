@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"time"
 
@@ -780,8 +781,12 @@ func cloneMap(in map[string]string) map[string]string {
 	return out
 }
 
+// registryUUIDPattern is strict so a 36-character ref with four dashes, such as ws/image-alpine-3-19-87dddae56e14,
+// stays a ref.
+var registryUUIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
 func looksLikeUUID(value string) bool {
-	return len(value) == 36 && strings.Count(value, "-") == 4
+	return registryUUIDPattern.MatchString(value)
 }
 
 func timestampToTime(ts *timestamppb.Timestamp) time.Time {

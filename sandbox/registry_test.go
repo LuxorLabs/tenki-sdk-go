@@ -88,3 +88,18 @@ func TestDeleteRegistryImageVersionMapsErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestLooksLikeUUIDKeepsGeneratedImageRefsAsRefs(t *testing.T) {
+	t.Parallel()
+
+	for value, want := range map[string]bool{
+		"018f26e2-2ed4-7b3d-8000-c38ab60d91c6": true,
+		"018F26E2-2ED4-7B3D-8000-C38AB60D91C6": true,
+		"work1/image-alpine-3-19-87dddae56e14": false,
+		"pub/polyglot:prod":                    false,
+	} {
+		if got := looksLikeUUID(value); got != want {
+			t.Errorf("looksLikeUUID(%q) = %v, want %v", value, got, want)
+		}
+	}
+}

@@ -49,6 +49,8 @@ func validTemplateUser(user string) bool {
 
 var templateUUIDPattern = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
+var templateContextSHA256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 // ErrTemplateSpecInvalid is the sentinel wrapped by TemplateSpecValidationError.
 var ErrTemplateSpecInvalid = errors.New("sandbox: template spec invalid")
 
@@ -83,6 +85,9 @@ func (e *TemplateSpecValidationError) Error() string {
 
 func (e *TemplateSpecValidationError) Unwrap() error { return ErrTemplateSpecInvalid }
 
+// Is also matches ErrInvalidArgument, which the server's rejection of a spec maps to elsewhere in the SDK.
+func (e *TemplateSpecValidationError) Is(target error) bool { return target == ErrInvalidArgument }
+
 // CheckoutMode selects how Git repository contents land in the guest.
 type CheckoutMode string
 
@@ -92,7 +97,7 @@ const (
 )
 
 // GitContext is the backend-fetched Git build context. Copy step sources are
-// relative to this checkout; no local upload or archive transport exists.
+// relative to this checkout.
 type GitContext struct {
 	Repo string
 	Ref  string
@@ -248,7 +253,10 @@ func ReadyExecArgs(argv []string, opts ...ExecCheckOptions) ReadyCheck {
 // TemplateSpec is an immutable typed template build recipe: every fluent method
 // returns a new value, methods never panic, and Validate reports all violations.
 type TemplateSpec struct {
-	spec *sandboxv1.TemplateBuildSpec
+	spec  *sandboxv1.TemplateBuildSpec
+	local *LocalContext
+	// readErr is a Dockerfile FromDockerfile could not read; Validate reports it.
+	readErr error
 }
 
 // NewTemplateSpec returns a spec builder on the default Luxor base image "sandbox".
@@ -273,13 +281,47 @@ func (s TemplateSpec) clone() *sandboxv1.TemplateBuildSpec {
 func (s TemplateSpec) with(mutate func(*sandboxv1.TemplateBuildSpec)) TemplateSpec {
 	next := s.clone()
 	mutate(next)
-	return TemplateSpec{spec: next}
+	return TemplateSpec{spec: next, local: s.local, readErr: s.readErr}
 }
 
-// FromImage bases the template on a Luxor-managed image ID or registry image ref.
+// FromImage bases the template on a Luxor-managed image ID or registry image ref;
+// see FromContainerImage for OCI images.
 func (s TemplateSpec) FromImage(image string) TemplateSpec {
 	return s.with(func(spec *sandboxv1.TemplateBuildSpec) {
 		spec.Base = &sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_Image{Image: strings.TrimSpace(image)}}
+	})
+}
+
+// ContainerImageOptions configures a container image base.
+type ContainerImageOptions struct {
+	// Platform must be "linux/amd64", the only supported platform; empty means linux/amd64.
+	Platform string
+	// User replaces the image's USER for exec, build steps and the start command:
+	// a name, uid, name:group or uid:gid.
+	User string
+	// Env adds to the image's ENV, replacing variables of the same name, for
+	// build steps, the start command and every command run in the sandbox.
+	Env map[string]string
+	// Credential is the ID of the registry credential to pull a private image
+	// with; empty uses the workspace's credential for the image's registry, if any.
+	Credential string
+}
+
+// FromContainerImage bases the template on an OCI image such as
+// "ubuntu:24.04" or "ghcr.io/acme/env@sha256:..."; the build pins tags to a
+// digest. Steps, exec and the start command run as the image's USER (or
+// ContainerImageOptions.User) with its ENV (plus ContainerImageOptions.Env)
+// and WORKDIR.
+func (s TemplateSpec) FromContainerImage(ref string, opts ...ContainerImageOptions) TemplateSpec {
+	options := firstOption(opts)
+	return s.with(func(spec *sandboxv1.TemplateBuildSpec) {
+		spec.Base = &sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_ContainerImage{ContainerImage: &sandboxv1.TemplateContainerImage{
+			Ref:          strings.TrimSpace(ref),
+			Platform:     strings.TrimSpace(options.Platform),
+			User:         strings.TrimSpace(options.User),
+			Env:          cloneStringMap(options.Env),
+			CredentialId: strings.TrimSpace(options.Credential),
+		}}}
 	})
 }
 
@@ -299,6 +341,7 @@ func (s TemplateSpec) FromSnapshot(snapshotID string) TemplateSpec {
 
 // WithGitContext sets the backend-fetched Git build context.
 func (s TemplateSpec) WithGitContext(gitContext GitContext) TemplateSpec {
+	s.local = nil
 	return s.with(func(spec *sandboxv1.TemplateBuildSpec) {
 		context := &sandboxv1.TemplateContext{
 			Source: &sandboxv1.TemplateContextSource{Source: &sandboxv1.TemplateContextSource_Git{
@@ -405,8 +448,10 @@ func (s TemplateSpec) RunArgs(argv []string, opts ...RunStepOptions) TemplateSpe
 	return s.appendStep(options.Name, &sandboxv1.TemplateStep{Operation: &sandboxv1.TemplateStep_Run{Run: run}})
 }
 
-// Copy appends a copy step from the materialized Git context (src is
-// context-relative) to an absolute guest path.
+// Copy appends a copy step from the build context (src is context-relative) to
+// an absolute guest path. Without WithGitContext or WithUploadedContext, the
+// source is read from the local directory (see WithLocalContext), which is
+// uploaded when the template is created or updated.
 func (s TemplateSpec) Copy(src, dest string, opts ...StepOptions) TemplateSpec {
 	return s.appendStep(firstOption(opts).Name, &sandboxv1.TemplateStep{Operation: &sandboxv1.TemplateStep_Copy{
 		Copy: &sandboxv1.TemplateCopyStep{Src: src, Dest: dest},
@@ -515,41 +560,25 @@ func applyRuntimeOptions(runtime *sandboxv1.TemplateRuntime, runAt RunAt, restar
 
 // Start declares a shell-form runtime start command.
 func (s TemplateSpec) Start(command string, opts ...StartOptions) TemplateSpec {
-	options := firstOption(opts)
-	return s.with(func(spec *sandboxv1.TemplateBuildSpec) {
-		runtime := ensureRuntime(spec)
-		runtime.Entrypoint = &sandboxv1.TemplateRuntime_Start{Start: &sandboxv1.TemplateStartRuntime{
-			Command: command,
-			Workdir: options.Workdir,
-		}}
-		applyRuntimeOptions(runtime, options.RunAt, options.RestartPolicy)
-		if options.SecretFiles != nil {
-			runtime.SecretFiles = cloneSecretFiles(options.SecretFiles)
-		}
-		if options.SecretPolicies != nil {
-			runtime.SecretPolicies = append([]string(nil), options.SecretPolicies...)
-		}
-		if options.SecretEnv != nil {
-			runtime.SecretEnv = cloneStringMap(options.SecretEnv)
-		}
-		if options.VariableEnv != nil {
-			runtime.VariableEnv = cloneStringMap(options.VariableEnv)
-		}
-		if len(options.ReadyWhen) > 0 {
-			runtime.ReadyWhen = readyWhenToProto(ReadyWhen{Checks: options.ReadyWhen})
-		}
-	})
+	return s.setStart(&sandboxv1.TemplateStartRuntime{Command: command}, firstOption(opts))
 }
 
 // StartArgs declares an argv-form runtime start command.
 func (s TemplateSpec) StartArgs(argv []string, opts ...StartOptions) TemplateSpec {
-	options := firstOption(opts)
+	return s.setStart(&sandboxv1.TemplateStartRuntime{Argv: append([]string(nil), argv...)}, firstOption(opts))
+}
+
+// StartFromImage runs the container image's ENTRYPOINT and CMD as the start
+// command; the base must be a container image.
+func (s TemplateSpec) StartFromImage(opts ...StartOptions) TemplateSpec {
+	return s.setStart(&sandboxv1.TemplateStartRuntime{FromImage: true}, firstOption(opts))
+}
+
+func (s TemplateSpec) setStart(start *sandboxv1.TemplateStartRuntime, options StartOptions) TemplateSpec {
 	return s.with(func(spec *sandboxv1.TemplateBuildSpec) {
 		runtime := ensureRuntime(spec)
-		runtime.Entrypoint = &sandboxv1.TemplateRuntime_Start{Start: &sandboxv1.TemplateStartRuntime{
-			Argv:    append([]string(nil), argv...),
-			Workdir: options.Workdir,
-		}}
+		start.Workdir = options.Workdir
+		runtime.Entrypoint = &sandboxv1.TemplateRuntime_Start{Start: start}
 		applyRuntimeOptions(runtime, options.RunAt, options.RestartPolicy)
 		if options.SecretFiles != nil {
 			runtime.SecretFiles = cloneSecretFiles(options.SecretFiles)
@@ -939,7 +968,13 @@ func (s TemplateSpec) Validate() error {
 	if spec.SpecVersion != TemplateSpecVersion && spec.SpecVersion != TemplateSpecVersionLuxor {
 		add("specVersion", "in", fmt.Sprintf("specVersion must be %q or %q", TemplateSpecVersion, TemplateSpecVersionLuxor))
 	}
-	validateTemplateSpecBase(spec.Base, add)
+	if s.readErr != nil {
+		add("dockerfile", "readable", s.readErr.Error())
+	}
+	validateTemplateSpecDockerfile(spec, add)
+	if spec.Base != nil || spec.Dockerfile == nil {
+		validateTemplateSpecBase(spec.Base, add)
+	}
 	validateOptionalAbsolutePath("workdir", spec.Workdir, add)
 	if spec.User != "" && !validTemplateUser(spec.User) {
 		add("user", "pattern", "user must be an account name or a uid without leading zeros (at most 2147483647), in at most 32 characters")
@@ -949,7 +984,7 @@ func (s TemplateSpec) Validate() error {
 		add("build.env", "max_pairs", "build env supports at most 256 variables")
 	}
 	validateTemplateSpecSteps(spec, add)
-	validateTemplateSpecRuntime(spec.Runtime, add)
+	validateTemplateSpecRuntime(spec.Runtime, spec.GetBase(), add)
 	validateTemplateSpecResources(spec.Resources, add)
 
 	if len(violations) == 0 {
@@ -976,8 +1011,27 @@ func validateTemplateSpecBase(base *sandboxv1.TemplateBase, add func(field, rule
 		if !templateUUIDPattern.MatchString(source.SnapshotId) {
 			add("base.snapshotId", "uuid", "base snapshot ID must be a UUID")
 		}
+	case *sandboxv1.TemplateBase_ContainerImage:
+		if strings.TrimSpace(source.ContainerImage.GetRef()) == "" {
+			add("base.containerImage.ref", "required", "container image reference cannot be empty")
+		}
+		validateContainerImageEnv(source.ContainerImage.GetEnv(), add)
 	default:
 		add("base", "required", "exactly one base source is required")
+	}
+}
+
+func validateContainerImageEnv(env map[string]string, add func(field, rule, message string)) {
+	if len(env) > 64 {
+		add("base.containerImage.env", "max_pairs", "container image env supports at most 64 variables")
+	}
+	for key, value := range env {
+		if !templateSecretTargetPattern.MatchString(key) {
+			add("base.containerImage.env", "key_pattern", fmt.Sprintf("container image env name %q must match [A-Za-z_][A-Za-z0-9_]* and be at most 128 characters", key))
+		}
+		if len(value) > 8192 || strings.ContainsRune(value, 0) {
+			add("base.containerImage.env", "value", fmt.Sprintf("container image env value for %q must be at most 8192 bytes without NUL", key))
+		}
 	}
 }
 
@@ -985,12 +1039,17 @@ func validateTemplateSpecContext(context *sandboxv1.TemplateContext, add func(fi
 	if context == nil {
 		return
 	}
-	git := context.GetSource().GetGit()
-	if git == nil {
-		add("context.source.git", "required", "a Git context source is required")
-	} else {
+	git, upload := context.GetSource().GetGit(), context.GetSource().GetUpload()
+	switch {
+	case git != nil:
 		validateStringLength("context.source.git.repo", git.Repo, 1, 4096, add)
 		validateStringLength("context.source.git.ref", git.Ref, 1, 1024, add)
+	case upload != nil:
+		if !templateContextSHA256Pattern.MatchString(upload.Sha256) {
+			add("context.source.upload.sha256", "pattern", "uploaded context SHA-256 must be 64 lowercase hex characters")
+		}
+	default:
+		add("context.source", "required", "a Git or uploaded context source is required")
 	}
 	checkout := context.Checkout
 	if checkout != nil {
@@ -1018,11 +1077,11 @@ func contextRelativePathViolation(path string) string {
 		return "path is required"
 	}
 	if strings.HasPrefix(path, "/") {
-		return "path must be relative to the Git context"
+		return "path must be relative to the build context"
 	}
 	for _, part := range strings.Split(path, "/") {
 		if part == ".." {
-			return "path cannot traverse above the Git context"
+			return "path cannot traverse above the build context"
 		}
 	}
 	return ""
@@ -1075,7 +1134,6 @@ func validateTemplateSpecSteps(spec *sandboxv1.TemplateBuildSpec, add func(field
 	if len(spec.Steps) > 256 {
 		add("steps", "max_items", "at most 256 steps are supported")
 	}
-	hasContext := spec.Context != nil
 	for index, step := range spec.Steps {
 		prefix := fmt.Sprintf("steps[%d]", index)
 		if step.Name != nil {
@@ -1093,9 +1151,6 @@ func validateTemplateSpecSteps(spec *sandboxv1.TemplateBuildSpec, add func(field
 				add(prefix+".run.user", "in", `run steps accept only user "root"`)
 			}
 		case *sandboxv1.TemplateStep_Copy:
-			if !hasContext {
-				add(prefix+".copy", "requires_context", "copy steps require a Git context")
-			}
 			if message := contextRelativePathViolation(operation.Copy.Src); message != "" {
 				add(prefix+".copy.src", "context_relative", message)
 			}
@@ -1168,7 +1223,9 @@ func validatePackageStep(field string, step *sandboxv1.TemplatePackageStep, add 
 
 var readyHTTPURLPattern = regexp.MustCompile(`^https?://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?(/.*)?$`)
 
-func validateTemplateSpecRuntime(runtime *sandboxv1.TemplateRuntime, add func(field, rule, message string)) {
+func validateTemplateSpecRuntime(
+	runtime *sandboxv1.TemplateRuntime, base *sandboxv1.TemplateBase, add func(field, rule, message string),
+) {
 	if runtime == nil {
 		return
 	}
@@ -1212,7 +1269,15 @@ func validateTemplateSpecRuntime(runtime *sandboxv1.TemplateRuntime, add func(fi
 	switch entrypoint := runtime.Entrypoint.(type) {
 	case *sandboxv1.TemplateRuntime_Start:
 		start := entrypoint.Start
-		validateCommandOrArgv("runtime.start", start.Command, start.Argv, add)
+		switch {
+		case !start.GetFromImage():
+			validateCommandOrArgv("runtime.start", start.Command, start.Argv, add)
+		case start.Command != "" || len(start.Argv) > 0:
+			add("runtime.start", "from_image_exclusive", "from_image cannot be combined with command or argv")
+		}
+		if start.GetFromImage() && base.GetContainerImage() == nil {
+			add("runtime.start.fromImage", "container_image_base", "from_image requires a container image base")
+		}
 		validateOptionalAbsolutePath("runtime.start.workdir", start.Workdir, add)
 	case *sandboxv1.TemplateRuntime_ProcessCompose:
 		processCompose := entrypoint.ProcessCompose

@@ -118,6 +118,10 @@ type TemplateBuildProvenance struct {
 	BuildSecretKeys      []string
 	// DefaultUser is the default user the build recorded for sessions from its image.
 	DefaultUser string
+	// ContainerImageRef is the normalized container image reference, e.g. index.docker.io/library/ubuntu:24.04.
+	ContainerImageRef string
+	// ContainerImageDigest is the linux/amd64 manifest digest the build pulled for ContainerImageRef.
+	ContainerImageDigest string
 }
 
 type TemplateBuildFailure struct {
@@ -173,6 +177,20 @@ type Template struct {
 	Warnings []SandboxWarning
 }
 
+func (s TemplateSpec) validateForSubmission() error {
+	if err := s.Validate(); err != nil {
+		return err
+	}
+	spec := s.protoSpec()
+	if s.local == nil && spec.GetContext() == nil && dockerfileReadsContext(spec.GetDockerfile().GetContent()) {
+		return &TemplateSpecValidationError{Violations: []TemplateSpecViolation{{
+			Field: "context", Rule: "required",
+			Message: "Dockerfile COPY and ADD require a build context. Use WithLocalContext or WithUploadedContext after importing the spec.",
+		}}}
+	}
+	return nil
+}
+
 // CreateTemplate creates one sandbox template.
 func (c *Client) CreateTemplate(ctx context.Context, opts ...TemplateOption) (*Template, error) {
 	cfg := defaultTemplateConfig()
@@ -192,7 +210,7 @@ func (c *Client) CreateTemplate(ctx context.Context, opts ...TemplateOption) (*T
 			strings.TrimSpace(cfg.parentTemplateID) != "" || strings.TrimSpace(cfg.parentImage) != "" {
 			return nil, errTemplateSpecLegacyConflict
 		}
-		if err := cfg.spec.Validate(); err != nil {
+		if err := cfg.spec.validateForSubmission(); err != nil {
 			return nil, err
 		}
 	}
@@ -219,7 +237,11 @@ func (c *Client) CreateTemplate(ctx context.Context, opts ...TemplateOption) (*T
 		req.Resources = templateResourcesToProto(cfg.resources)
 	}
 	if cfg.spec != nil {
-		req.BuilderSpec = cfg.spec.toProto()
+		spec, err := c.withUploadedLocalContext(ctx, *cfg.spec, req.WorkspaceId)
+		if err != nil {
+			return nil, err
+		}
+		req.BuilderSpec = spec.toProto()
 	}
 
 	resp, err := c.sandbox.CreateTemplate(ctx, connect.NewRequest(req))
@@ -368,7 +390,7 @@ func (c *Client) waitForTemplateBuild(ctx context.Context, buildID string, handl
 		case TemplateBuildStateReady:
 			return build, nil
 		case TemplateBuildStateFailed:
-			return build, &TemplateBuildFailedError{Build: build}
+			return build, templateBuildFailedError(build)
 		}
 
 		select {
@@ -428,6 +450,7 @@ func (c *Client) ListTemplates(ctx context.Context, opts ...ListOption) ([]*Temp
 
 // UpdateTemplate updates one template (*Template or ID string). Metadata is
 // patchable; a typed spec passed via WithTemplateSpec replaces the whole spec atomically.
+// Local contexts always upload to the template's workspace, regardless of WithWorkspaceID.
 func (c *Client) UpdateTemplate(ctx context.Context, template any, opts ...TemplateOption) (*Template, error) {
 	templateID, err := templateRefID(template)
 	if err != nil {
@@ -449,7 +472,7 @@ func (c *Client) UpdateTemplate(ctx context.Context, template any, opts ...Templ
 		if cfg.baseImageIDSet || cfg.setupScriptSet || cfg.startCmdSet || cfg.envSet || cfg.resourcesSet {
 			return nil, errTemplateSpecLegacyConflict
 		}
-		if err := cfg.spec.Validate(); err != nil {
+		if err := cfg.spec.validateForSubmission(); err != nil {
 			return nil, err
 		}
 	}
@@ -483,7 +506,17 @@ func (c *Client) UpdateTemplate(ctx context.Context, template any, opts ...Templ
 		req.Resources = templateResourcesToProto(cfg.resources)
 	}
 	if cfg.spec != nil {
-		req.BuilderSpec = cfg.spec.toProto()
+		spec := *cfg.spec
+		if _, local := spec.LocalContextToUpload(); local {
+			current, err := c.GetTemplate(ctx, templateID)
+			if err != nil {
+				return nil, err
+			}
+			if spec, err = c.withUploadedLocalContext(ctx, spec, current.WorkspaceID); err != nil {
+				return nil, err
+			}
+		}
+		req.BuilderSpec = spec.toProto()
 	}
 
 	resp, err := c.sandbox.UpdateTemplate(ctx, connect.NewRequest(req))
@@ -682,6 +715,8 @@ func templateBuildFromProto(protoBuild *sandboxv1.TemplateBuild) *TemplateBuild 
 			ResolvedGitCommitSHA: provenance.GetResolvedGitCommitSha(),
 			BuildSecretKeys:      append([]string(nil), provenance.GetBuildSecretKeys()...),
 			DefaultUser:          provenance.GetDefaultUser(),
+			ContainerImageRef:    provenance.GetContainerImageRef(),
+			ContainerImageDigest: provenance.GetContainerImageDigest(),
 		}
 	}
 	if failure := protoBuild.Failure; failure != nil {

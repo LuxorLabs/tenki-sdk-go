@@ -12,6 +12,7 @@ import (
 	_ "buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	durationpb "google.golang.org/protobuf/types/known/durationpb"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
@@ -659,6 +660,10 @@ type TemplateWarningCode int32
 const (
 	TemplateWarningCode_TEMPLATE_WARNING_CODE_UNSPECIFIED             TemplateWarningCode = 0
 	TemplateWarningCode_TEMPLATE_WARNING_CODE_SPEC_VERSION_DEPRECATED TemplateWarningCode = 1
+	// A Dockerfile instruction that has no effect on a sandbox, such as EXPOSE or LABEL.
+	TemplateWarningCode_TEMPLATE_WARNING_CODE_DOCKERFILE_INSTRUCTION_IGNORED TemplateWarningCode = 2
+	// A build arg no ARG instruction declares.
+	TemplateWarningCode_TEMPLATE_WARNING_CODE_DOCKERFILE_BUILD_ARG_UNUSED TemplateWarningCode = 3
 )
 
 // Enum value maps for TemplateWarningCode.
@@ -666,10 +671,14 @@ var (
 	TemplateWarningCode_name = map[int32]string{
 		0: "TEMPLATE_WARNING_CODE_UNSPECIFIED",
 		1: "TEMPLATE_WARNING_CODE_SPEC_VERSION_DEPRECATED",
+		2: "TEMPLATE_WARNING_CODE_DOCKERFILE_INSTRUCTION_IGNORED",
+		3: "TEMPLATE_WARNING_CODE_DOCKERFILE_BUILD_ARG_UNUSED",
 	}
 	TemplateWarningCode_value = map[string]int32{
-		"TEMPLATE_WARNING_CODE_UNSPECIFIED":             0,
-		"TEMPLATE_WARNING_CODE_SPEC_VERSION_DEPRECATED": 1,
+		"TEMPLATE_WARNING_CODE_UNSPECIFIED":                    0,
+		"TEMPLATE_WARNING_CODE_SPEC_VERSION_DEPRECATED":        1,
+		"TEMPLATE_WARNING_CODE_DOCKERFILE_INSTRUCTION_IGNORED": 2,
+		"TEMPLATE_WARNING_CODE_DOCKERFILE_BUILD_ARG_UNUSED":    3,
 	}
 )
 
@@ -764,19 +773,23 @@ type TemplateBuildSpec struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// sandbox.template.v1 builds on the base image "sandbox-v2", whose account is sandbox in /home/sandbox.
 	// tenki.template.v1 builds on any other base image.
-	SpecVersion string               `protobuf:"bytes,1,opt,name=spec_version,json=specVersion,proto3" json:"spec_version,omitempty"`
-	Base        *TemplateBase        `protobuf:"bytes,2,opt,name=base,proto3" json:"base,omitempty"`
-	Workdir     string               `protobuf:"bytes,3,opt,name=workdir,proto3" json:"workdir,omitempty"`
-	Context     *TemplateContext     `protobuf:"bytes,4,opt,name=context,proto3" json:"context,omitempty"`
-	Build       *TemplateBuildConfig `protobuf:"bytes,5,opt,name=build,proto3" json:"build,omitempty"`
-	Steps       []*TemplateStep      `protobuf:"bytes,6,rep,name=steps,proto3" json:"steps,omitempty"`
-	Runtime     *TemplateRuntime     `protobuf:"bytes,7,opt,name=runtime,proto3" json:"runtime,omitempty"`
-	Resources   *TemplateResources   `protobuf:"bytes,8,opt,name=resources,proto3" json:"resources,omitempty"`
+	SpecVersion string `protobuf:"bytes,1,opt,name=spec_version,json=specVersion,proto3" json:"spec_version,omitempty"`
+	// Required unless dockerfile is set, whose FROM becomes the base.
+	Base      *TemplateBase        `protobuf:"bytes,2,opt,name=base,proto3" json:"base,omitempty"`
+	Workdir   string               `protobuf:"bytes,3,opt,name=workdir,proto3" json:"workdir,omitempty"`
+	Context   *TemplateContext     `protobuf:"bytes,4,opt,name=context,proto3" json:"context,omitempty"`
+	Build     *TemplateBuildConfig `protobuf:"bytes,5,opt,name=build,proto3" json:"build,omitempty"`
+	Steps     []*TemplateStep      `protobuf:"bytes,6,rep,name=steps,proto3" json:"steps,omitempty"`
+	Runtime   *TemplateRuntime     `protobuf:"bytes,7,opt,name=runtime,proto3" json:"runtime,omitempty"`
+	Resources *TemplateResources   `protobuf:"bytes,8,opt,name=resources,proto3" json:"resources,omitempty"`
 	// Default user of sessions from this template, as a passwd name or a numeric uid. The build checks it exists
 	// and is not root after the last step, then records it in the snapshot. Empty keeps the default user the base
 	// records (a parent template's), or the image's account when it records none. Build steps without their own user
 	// run as the image's account.
-	User          string `protobuf:"bytes,9,opt,name=user,proto3" json:"user,omitempty"`
+	User string `protobuf:"bytes,9,opt,name=user,proto3" json:"user,omitempty"`
+	// A single-stage Dockerfile the build translates instead of steps: FROM becomes the container image base and the
+	// other instructions run in order. The spec cannot also set steps or workdir.
+	Dockerfile    *TemplateDockerfile `protobuf:"bytes,10,opt,name=dockerfile,proto3" json:"dockerfile,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -874,6 +887,77 @@ func (x *TemplateBuildSpec) GetUser() string {
 	return ""
 }
 
+func (x *TemplateBuildSpec) GetDockerfile() *TemplateDockerfile {
+	if x != nil {
+		return x.Dockerfile
+	}
+	return nil
+}
+
+// Dockerfile text and its build args. COPY and ADD read the spec's uploaded context. Pass secrets as build secrets,
+// not build args: build args are stored with the template.
+type TemplateDockerfile struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Content   string                 `protobuf:"bytes,1,opt,name=content,proto3" json:"content,omitempty"`
+	BuildArgs map[string]string      `protobuf:"bytes,2,rep,name=build_args,json=buildArgs,proto3" json:"build_args,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Registry credential the build pulls the FROM image with; it must be for that image's registry host. Empty picks
+	// the workspace's credential for that host as for a container image base.
+	CredentialId  string `protobuf:"bytes,3,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TemplateDockerfile) Reset() {
+	*x = TemplateDockerfile{}
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TemplateDockerfile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TemplateDockerfile) ProtoMessage() {}
+
+func (x *TemplateDockerfile) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TemplateDockerfile.ProtoReflect.Descriptor instead.
+func (*TemplateDockerfile) Descriptor() ([]byte, []int) {
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *TemplateDockerfile) GetContent() string {
+	if x != nil {
+		return x.Content
+	}
+	return ""
+}
+
+func (x *TemplateDockerfile) GetBuildArgs() map[string]string {
+	if x != nil {
+		return x.BuildArgs
+	}
+	return nil
+}
+
+func (x *TemplateDockerfile) GetCredentialId() string {
+	if x != nil {
+		return x.CredentialId
+	}
+	return ""
+}
+
 type TemplateBase struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Source:
@@ -881,6 +965,7 @@ type TemplateBase struct {
 	//	*TemplateBase_Image
 	//	*TemplateBase_TemplateId
 	//	*TemplateBase_SnapshotId
+	//	*TemplateBase_ContainerImage
 	Source        isTemplateBase_Source `protobuf_oneof:"source"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -888,7 +973,7 @@ type TemplateBase struct {
 
 func (x *TemplateBase) Reset() {
 	*x = TemplateBase{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[2]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -900,7 +985,7 @@ func (x *TemplateBase) String() string {
 func (*TemplateBase) ProtoMessage() {}
 
 func (x *TemplateBase) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[2]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -913,7 +998,7 @@ func (x *TemplateBase) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateBase.ProtoReflect.Descriptor instead.
 func (*TemplateBase) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{2}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *TemplateBase) GetSource() isTemplateBase_Source {
@@ -950,6 +1035,15 @@ func (x *TemplateBase) GetSnapshotId() string {
 	return ""
 }
 
+func (x *TemplateBase) GetContainerImage() *TemplateContainerImage {
+	if x != nil {
+		if x, ok := x.Source.(*TemplateBase_ContainerImage); ok {
+			return x.ContainerImage
+		}
+	}
+	return nil
+}
+
 type isTemplateBase_Source interface {
 	isTemplateBase_Source()
 }
@@ -966,11 +1060,107 @@ type TemplateBase_SnapshotId struct {
 	SnapshotId string `protobuf:"bytes,3,opt,name=snapshot_id,json=snapshotId,proto3,oneof"`
 }
 
+type TemplateBase_ContainerImage struct {
+	ContainerImage *TemplateContainerImage `protobuf:"bytes,4,opt,name=container_image,json=containerImage,proto3,oneof"`
+}
+
 func (*TemplateBase_Image) isTemplateBase_Source() {}
 
 func (*TemplateBase_TemplateId) isTemplateBase_Source() {}
 
 func (*TemplateBase_SnapshotId) isTemplateBase_Source() {}
+
+func (*TemplateBase_ContainerImage) isTemplateBase_Source() {}
+
+// A public OCI image, such as ubuntu:24.04 or ghcr.io/acme/env@sha256:...; the build resolves tags to a digest.
+// Build steps, exec and the start command run as the image's USER, in the spec's workdir, else the image's WORKDIR,
+// else that user's home. Environment layers with later entries winning: the image's ENV, then env below, then
+// runtime.env for the start command only, then the CreateSession env, then the command's env. ENTRYPOINT and CMD run
+// only with runtime.start.from_image.
+type TemplateContainerImage struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Ref   string                 `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`
+	// Only linux/amd64 is supported; empty means linux/amd64.
+	Platform string `protobuf:"bytes,2,opt,name=platform,proto3" json:"platform,omitempty"`
+	// Replaces the image's USER for exec, build steps and the start command: a name, uid, name:group or uid:gid.
+	// Empty keeps the image's USER, or root when the image sets none.
+	User string `protobuf:"bytes,3,opt,name=user,proto3" json:"user,omitempty"`
+	// Added to the image's ENV, replacing variables of the same name, for build steps, the start command and every
+	// command run in the sandbox, like a Dockerfile ENV.
+	Env map[string]string `protobuf:"bytes,4,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Registry credential the build pulls with; it must be for the image's registry host, and a refusal fails the build.
+	// Empty picks the workspace's only credential for that host, pulling anonymously if the registry rejects it, or
+	// pulls anonymously when several credentials match. An anonymous access denial in that case returns
+	// IMAGE_REGISTRY_CREDENTIAL_AMBIGUOUS. Some registries also deny access to missing repositories.
+	CredentialId  string `protobuf:"bytes,5,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TemplateContainerImage) Reset() {
+	*x = TemplateContainerImage{}
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TemplateContainerImage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TemplateContainerImage) ProtoMessage() {}
+
+func (x *TemplateContainerImage) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TemplateContainerImage.ProtoReflect.Descriptor instead.
+func (*TemplateContainerImage) Descriptor() ([]byte, []int) {
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *TemplateContainerImage) GetRef() string {
+	if x != nil {
+		return x.Ref
+	}
+	return ""
+}
+
+func (x *TemplateContainerImage) GetPlatform() string {
+	if x != nil {
+		return x.Platform
+	}
+	return ""
+}
+
+func (x *TemplateContainerImage) GetUser() string {
+	if x != nil {
+		return x.User
+	}
+	return ""
+}
+
+func (x *TemplateContainerImage) GetEnv() map[string]string {
+	if x != nil {
+		return x.Env
+	}
+	return nil
+}
+
+func (x *TemplateContainerImage) GetCredentialId() string {
+	if x != nil {
+		return x.CredentialId
+	}
+	return ""
+}
 
 type TemplateContext struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -983,7 +1173,7 @@ type TemplateContext struct {
 
 func (x *TemplateContext) Reset() {
 	*x = TemplateContext{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[3]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -995,7 +1185,7 @@ func (x *TemplateContext) String() string {
 func (*TemplateContext) ProtoMessage() {}
 
 func (x *TemplateContext) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[3]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1008,7 +1198,7 @@ func (x *TemplateContext) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateContext.ProtoReflect.Descriptor instead.
 func (*TemplateContext) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{3}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *TemplateContext) GetSource() *TemplateContextSource {
@@ -1037,6 +1227,7 @@ type TemplateContextSource struct {
 	// Types that are valid to be assigned to Source:
 	//
 	//	*TemplateContextSource_Git
+	//	*TemplateContextSource_Upload
 	Source        isTemplateContextSource_Source `protobuf_oneof:"source"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1044,7 +1235,7 @@ type TemplateContextSource struct {
 
 func (x *TemplateContextSource) Reset() {
 	*x = TemplateContextSource{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[4]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1056,7 +1247,7 @@ func (x *TemplateContextSource) String() string {
 func (*TemplateContextSource) ProtoMessage() {}
 
 func (x *TemplateContextSource) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[4]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1069,7 +1260,7 @@ func (x *TemplateContextSource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateContextSource.ProtoReflect.Descriptor instead.
 func (*TemplateContextSource) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{4}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *TemplateContextSource) GetSource() isTemplateContextSource_Source {
@@ -1088,6 +1279,15 @@ func (x *TemplateContextSource) GetGit() *TemplateGitContext {
 	return nil
 }
 
+func (x *TemplateContextSource) GetUpload() *TemplateUploadedContext {
+	if x != nil {
+		if x, ok := x.Source.(*TemplateContextSource_Upload); ok {
+			return x.Upload
+		}
+	}
+	return nil
+}
+
 type isTemplateContextSource_Source interface {
 	isTemplateContextSource_Source()
 }
@@ -1096,7 +1296,60 @@ type TemplateContextSource_Git struct {
 	Git *TemplateGitContext `protobuf:"bytes,1,opt,name=git,proto3,oneof"`
 }
 
+type TemplateContextSource_Upload struct {
+	Upload *TemplateUploadedContext `protobuf:"bytes,2,opt,name=upload,proto3,oneof"`
+}
+
 func (*TemplateContextSource_Git) isTemplateContextSource_Source() {}
+
+func (*TemplateContextSource_Upload) isTemplateContextSource_Source() {}
+
+// An archive uploaded to the template's workspace with BeginTemplateContextUpload. Only copy steps read it; it is
+// not checked out into the workdir unless checkout.dest is set.
+type TemplateUploadedContext struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Lowercase hex SHA-256 of the uploaded archive bytes.
+	Sha256        string `protobuf:"bytes,1,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TemplateUploadedContext) Reset() {
+	*x = TemplateUploadedContext{}
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TemplateUploadedContext) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TemplateUploadedContext) ProtoMessage() {}
+
+func (x *TemplateUploadedContext) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TemplateUploadedContext.ProtoReflect.Descriptor instead.
+func (*TemplateUploadedContext) Descriptor() ([]byte, []int) {
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *TemplateUploadedContext) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
 
 type TemplateGitContext struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1108,7 +1361,7 @@ type TemplateGitContext struct {
 
 func (x *TemplateGitContext) Reset() {
 	*x = TemplateGitContext{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[5]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1120,7 +1373,7 @@ func (x *TemplateGitContext) String() string {
 func (*TemplateGitContext) ProtoMessage() {}
 
 func (x *TemplateGitContext) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[5]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1133,7 +1386,7 @@ func (x *TemplateGitContext) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateGitContext.ProtoReflect.Descriptor instead.
 func (*TemplateGitContext) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{5}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *TemplateGitContext) GetRepo() string {
@@ -1161,7 +1414,7 @@ type TemplateCheckout struct {
 
 func (x *TemplateCheckout) Reset() {
 	*x = TemplateCheckout{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[6]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1173,7 +1426,7 @@ func (x *TemplateCheckout) String() string {
 func (*TemplateCheckout) ProtoMessage() {}
 
 func (x *TemplateCheckout) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[6]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1186,7 +1439,7 @@ func (x *TemplateCheckout) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateCheckout.ProtoReflect.Descriptor instead.
 func (*TemplateCheckout) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{6}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *TemplateCheckout) GetDest() string {
@@ -1220,7 +1473,7 @@ type TemplateBuildConfig struct {
 
 func (x *TemplateBuildConfig) Reset() {
 	*x = TemplateBuildConfig{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[7]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1232,7 +1485,7 @@ func (x *TemplateBuildConfig) String() string {
 func (*TemplateBuildConfig) ProtoMessage() {}
 
 func (x *TemplateBuildConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[7]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1245,7 +1498,7 @@ func (x *TemplateBuildConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateBuildConfig.ProtoReflect.Descriptor instead.
 func (*TemplateBuildConfig) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{7}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *TemplateBuildConfig) GetEnv() map[string]string {
@@ -1278,7 +1531,7 @@ type TemplateStep struct {
 
 func (x *TemplateStep) Reset() {
 	*x = TemplateStep{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[8]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1290,7 +1543,7 @@ func (x *TemplateStep) String() string {
 func (*TemplateStep) ProtoMessage() {}
 
 func (x *TemplateStep) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[8]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1303,7 +1556,7 @@ func (x *TemplateStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateStep.ProtoReflect.Descriptor instead.
 func (*TemplateStep) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{8}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *TemplateStep) GetName() string {
@@ -1504,7 +1757,7 @@ type TemplateRunStep struct {
 
 func (x *TemplateRunStep) Reset() {
 	*x = TemplateRunStep{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[9]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1516,7 +1769,7 @@ func (x *TemplateRunStep) String() string {
 func (*TemplateRunStep) ProtoMessage() {}
 
 func (x *TemplateRunStep) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[9]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1529,7 +1782,7 @@ func (x *TemplateRunStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateRunStep.ProtoReflect.Descriptor instead.
 func (*TemplateRunStep) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{9}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *TemplateRunStep) GetCommand() string {
@@ -1577,7 +1830,7 @@ type TemplateCopyStep struct {
 
 func (x *TemplateCopyStep) Reset() {
 	*x = TemplateCopyStep{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[10]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1589,7 +1842,7 @@ func (x *TemplateCopyStep) String() string {
 func (*TemplateCopyStep) ProtoMessage() {}
 
 func (x *TemplateCopyStep) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[10]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1602,7 +1855,7 @@ func (x *TemplateCopyStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateCopyStep.ProtoReflect.Descriptor instead.
 func (*TemplateCopyStep) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{10}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *TemplateCopyStep) GetSrc() string {
@@ -1630,7 +1883,7 @@ type TemplateWriteFileStep struct {
 
 func (x *TemplateWriteFileStep) Reset() {
 	*x = TemplateWriteFileStep{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[11]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1642,7 +1895,7 @@ func (x *TemplateWriteFileStep) String() string {
 func (*TemplateWriteFileStep) ProtoMessage() {}
 
 func (x *TemplateWriteFileStep) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[11]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1655,7 +1908,7 @@ func (x *TemplateWriteFileStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateWriteFileStep.ProtoReflect.Descriptor instead.
 func (*TemplateWriteFileStep) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{11}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *TemplateWriteFileStep) GetPath() string {
@@ -1690,7 +1943,7 @@ type TemplateMakeDirStep struct {
 
 func (x *TemplateMakeDirStep) Reset() {
 	*x = TemplateMakeDirStep{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[12]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1702,7 +1955,7 @@ func (x *TemplateMakeDirStep) String() string {
 func (*TemplateMakeDirStep) ProtoMessage() {}
 
 func (x *TemplateMakeDirStep) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[12]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1715,7 +1968,7 @@ func (x *TemplateMakeDirStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateMakeDirStep.ProtoReflect.Descriptor instead.
 func (*TemplateMakeDirStep) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{12}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *TemplateMakeDirStep) GetPath() string {
@@ -1749,7 +2002,7 @@ type TemplateRemoveStep struct {
 
 func (x *TemplateRemoveStep) Reset() {
 	*x = TemplateRemoveStep{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[13]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1761,7 +2014,7 @@ func (x *TemplateRemoveStep) String() string {
 func (*TemplateRemoveStep) ProtoMessage() {}
 
 func (x *TemplateRemoveStep) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[13]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1774,7 +2027,7 @@ func (x *TemplateRemoveStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateRemoveStep.ProtoReflect.Descriptor instead.
 func (*TemplateRemoveStep) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{13}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *TemplateRemoveStep) GetPath() string {
@@ -1801,7 +2054,7 @@ type TemplateRenameStep struct {
 
 func (x *TemplateRenameStep) Reset() {
 	*x = TemplateRenameStep{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[14]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1813,7 +2066,7 @@ func (x *TemplateRenameStep) String() string {
 func (*TemplateRenameStep) ProtoMessage() {}
 
 func (x *TemplateRenameStep) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[14]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1826,7 +2079,7 @@ func (x *TemplateRenameStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateRenameStep.ProtoReflect.Descriptor instead.
 func (*TemplateRenameStep) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{14}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *TemplateRenameStep) GetSrc() string {
@@ -1853,7 +2106,7 @@ type TemplateSymlinkStep struct {
 
 func (x *TemplateSymlinkStep) Reset() {
 	*x = TemplateSymlinkStep{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[15]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1865,7 +2118,7 @@ func (x *TemplateSymlinkStep) String() string {
 func (*TemplateSymlinkStep) ProtoMessage() {}
 
 func (x *TemplateSymlinkStep) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[15]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1878,7 +2131,7 @@ func (x *TemplateSymlinkStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateSymlinkStep.ProtoReflect.Descriptor instead.
 func (*TemplateSymlinkStep) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{15}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *TemplateSymlinkStep) GetTarget() string {
@@ -1904,7 +2157,7 @@ type TemplatePackageStep struct {
 
 func (x *TemplatePackageStep) Reset() {
 	*x = TemplatePackageStep{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[16]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1916,7 +2169,7 @@ func (x *TemplatePackageStep) String() string {
 func (*TemplatePackageStep) ProtoMessage() {}
 
 func (x *TemplatePackageStep) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[16]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1929,7 +2182,7 @@ func (x *TemplatePackageStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplatePackageStep.ProtoReflect.Descriptor instead.
 func (*TemplatePackageStep) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{16}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *TemplatePackageStep) GetPackages() []string {
@@ -1965,7 +2218,7 @@ type TemplateRuntime struct {
 
 func (x *TemplateRuntime) Reset() {
 	*x = TemplateRuntime{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[17]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1977,7 +2230,7 @@ func (x *TemplateRuntime) String() string {
 func (*TemplateRuntime) ProtoMessage() {}
 
 func (x *TemplateRuntime) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[17]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1990,7 +2243,7 @@ func (x *TemplateRuntime) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateRuntime.ProtoReflect.Descriptor instead.
 func (*TemplateRuntime) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{17}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *TemplateRuntime) GetSecretPolicies() []string {
@@ -2107,16 +2360,18 @@ func (*TemplateRuntime_ProcessCompose) isTemplateRuntime_Entrypoint() {}
 type TemplateStartRuntime struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Keep parity with the unbounded legacy start_cmd field used to synthesize this runtime.
-	Command       string   `protobuf:"bytes,1,opt,name=command,proto3" json:"command,omitempty"`
-	Argv          []string `protobuf:"bytes,2,rep,name=argv,proto3" json:"argv,omitempty"`
-	Workdir       string   `protobuf:"bytes,3,opt,name=workdir,proto3" json:"workdir,omitempty"`
+	Command string   `protobuf:"bytes,1,opt,name=command,proto3" json:"command,omitempty"`
+	Argv    []string `protobuf:"bytes,2,rep,name=argv,proto3" json:"argv,omitempty"`
+	Workdir string   `protobuf:"bytes,3,opt,name=workdir,proto3" json:"workdir,omitempty"`
+	// Runs the container image's ENTRYPOINT and CMD; only valid when the base is a container image.
+	FromImage     bool `protobuf:"varint,4,opt,name=from_image,json=fromImage,proto3" json:"from_image,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TemplateStartRuntime) Reset() {
 	*x = TemplateStartRuntime{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[18]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2128,7 +2383,7 @@ func (x *TemplateStartRuntime) String() string {
 func (*TemplateStartRuntime) ProtoMessage() {}
 
 func (x *TemplateStartRuntime) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[18]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2141,7 +2396,7 @@ func (x *TemplateStartRuntime) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateStartRuntime.ProtoReflect.Descriptor instead.
 func (*TemplateStartRuntime) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{18}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *TemplateStartRuntime) GetCommand() string {
@@ -2165,6 +2420,13 @@ func (x *TemplateStartRuntime) GetWorkdir() string {
 	return ""
 }
 
+func (x *TemplateStartRuntime) GetFromImage() bool {
+	if x != nil {
+		return x.FromImage
+	}
+	return false
+}
+
 type TemplateProcessComposeRuntime struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ConfigPath    string                 `protobuf:"bytes,1,opt,name=config_path,json=configPath,proto3" json:"config_path,omitempty"`
@@ -2176,7 +2438,7 @@ type TemplateProcessComposeRuntime struct {
 
 func (x *TemplateProcessComposeRuntime) Reset() {
 	*x = TemplateProcessComposeRuntime{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[19]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2188,7 +2450,7 @@ func (x *TemplateProcessComposeRuntime) String() string {
 func (*TemplateProcessComposeRuntime) ProtoMessage() {}
 
 func (x *TemplateProcessComposeRuntime) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[19]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2201,7 +2463,7 @@ func (x *TemplateProcessComposeRuntime) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateProcessComposeRuntime.ProtoReflect.Descriptor instead.
 func (*TemplateProcessComposeRuntime) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{19}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *TemplateProcessComposeRuntime) GetConfigPath() string {
@@ -2236,7 +2498,7 @@ type TemplateSnapshotWhen struct {
 
 func (x *TemplateSnapshotWhen) Reset() {
 	*x = TemplateSnapshotWhen{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[20]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2248,7 +2510,7 @@ func (x *TemplateSnapshotWhen) String() string {
 func (*TemplateSnapshotWhen) ProtoMessage() {}
 
 func (x *TemplateSnapshotWhen) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[20]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2261,7 +2523,7 @@ func (x *TemplateSnapshotWhen) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateSnapshotWhen.ProtoReflect.Descriptor instead.
 func (*TemplateSnapshotWhen) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{20}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *TemplateSnapshotWhen) GetTimeoutSeconds() uint32 {
@@ -2299,7 +2561,7 @@ type TemplateSnapshotCheck struct {
 
 func (x *TemplateSnapshotCheck) Reset() {
 	*x = TemplateSnapshotCheck{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[21]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2311,7 +2573,7 @@ func (x *TemplateSnapshotCheck) String() string {
 func (*TemplateSnapshotCheck) ProtoMessage() {}
 
 func (x *TemplateSnapshotCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[21]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2324,7 +2586,7 @@ func (x *TemplateSnapshotCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateSnapshotCheck.ProtoReflect.Descriptor instead.
 func (*TemplateSnapshotCheck) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{21}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *TemplateSnapshotCheck) GetCheck() isTemplateSnapshotCheck_Check {
@@ -2393,7 +2655,7 @@ type TemplateHTTPReadyCheck struct {
 
 func (x *TemplateHTTPReadyCheck) Reset() {
 	*x = TemplateHTTPReadyCheck{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[22]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2405,7 +2667,7 @@ func (x *TemplateHTTPReadyCheck) String() string {
 func (*TemplateHTTPReadyCheck) ProtoMessage() {}
 
 func (x *TemplateHTTPReadyCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[22]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2418,7 +2680,7 @@ func (x *TemplateHTTPReadyCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateHTTPReadyCheck.ProtoReflect.Descriptor instead.
 func (*TemplateHTTPReadyCheck) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{22}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *TemplateHTTPReadyCheck) GetUrl() string {
@@ -2446,7 +2708,7 @@ type TemplateExecReadyCheck struct {
 
 func (x *TemplateExecReadyCheck) Reset() {
 	*x = TemplateExecReadyCheck{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[23]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2458,7 +2720,7 @@ func (x *TemplateExecReadyCheck) String() string {
 func (*TemplateExecReadyCheck) ProtoMessage() {}
 
 func (x *TemplateExecReadyCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[23]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2471,7 +2733,7 @@ func (x *TemplateExecReadyCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateExecReadyCheck.ProtoReflect.Descriptor instead.
 func (*TemplateExecReadyCheck) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{23}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *TemplateExecReadyCheck) GetCommand() string {
@@ -2525,7 +2787,7 @@ type TemplateBuild struct {
 
 func (x *TemplateBuild) Reset() {
 	*x = TemplateBuild{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[24]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2537,7 +2799,7 @@ func (x *TemplateBuild) String() string {
 func (*TemplateBuild) ProtoMessage() {}
 
 func (x *TemplateBuild) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[24]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2550,7 +2812,7 @@ func (x *TemplateBuild) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateBuild.ProtoReflect.Descriptor instead.
 func (*TemplateBuild) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{24}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *TemplateBuild) GetId() string {
@@ -2715,7 +2977,7 @@ type TemplateBuildStepReference struct {
 
 func (x *TemplateBuildStepReference) Reset() {
 	*x = TemplateBuildStepReference{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[25]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2727,7 +2989,7 @@ func (x *TemplateBuildStepReference) String() string {
 func (*TemplateBuildStepReference) ProtoMessage() {}
 
 func (x *TemplateBuildStepReference) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[25]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2740,7 +3002,7 @@ func (x *TemplateBuildStepReference) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateBuildStepReference.ProtoReflect.Descriptor instead.
 func (*TemplateBuildStepReference) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{25}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *TemplateBuildStepReference) GetIndex() int32 {
@@ -2791,7 +3053,7 @@ type TemplateBuildLogEvent struct {
 
 func (x *TemplateBuildLogEvent) Reset() {
 	*x = TemplateBuildLogEvent{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[26]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2803,7 +3065,7 @@ func (x *TemplateBuildLogEvent) String() string {
 func (*TemplateBuildLogEvent) ProtoMessage() {}
 
 func (x *TemplateBuildLogEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[26]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2816,7 +3078,7 @@ func (x *TemplateBuildLogEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateBuildLogEvent.ProtoReflect.Descriptor instead.
 func (*TemplateBuildLogEvent) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{26}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *TemplateBuildLogEvent) GetTimestamp() *timestamppb.Timestamp {
@@ -2855,19 +3117,21 @@ func (x *TemplateBuildLogEvent) GetData() string {
 }
 
 type TemplateBuildProgressEvent struct {
-	state         protoimpl.MessageState      `protogen:"open.v1"`
-	Timestamp     *timestamppb.Timestamp      `protobuf:"bytes,1,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
-	Phase         string                      `protobuf:"bytes,2,opt,name=phase,proto3" json:"phase,omitempty"`
-	Step          *TemplateBuildStepReference `protobuf:"bytes,3,opt,name=step,proto3" json:"step,omitempty"`
-	State         TemplateBuildProgressState  `protobuf:"varint,4,opt,name=state,proto3,enum=tenki.sandbox.v1.TemplateBuildProgressState" json:"state,omitempty"`
-	Message       *string                     `protobuf:"bytes,5,opt,name=message,proto3,oneof" json:"message,omitempty"`
+	state     protoimpl.MessageState      `protogen:"open.v1"`
+	Timestamp *timestamppb.Timestamp      `protobuf:"bytes,1,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
+	Phase     string                      `protobuf:"bytes,2,opt,name=phase,proto3" json:"phase,omitempty"`
+	Step      *TemplateBuildStepReference `protobuf:"bytes,3,opt,name=step,proto3" json:"step,omitempty"`
+	State     TemplateBuildProgressState  `protobuf:"varint,4,opt,name=state,proto3,enum=tenki.sandbox.v1.TemplateBuildProgressState" json:"state,omitempty"`
+	Message   *string                     `protobuf:"bytes,5,opt,name=message,proto3,oneof" json:"message,omitempty"`
+	// Time since the phase or step started; set on completed and failed events.
+	Duration      *durationpb.Duration `protobuf:"bytes,6,opt,name=duration,proto3,oneof" json:"duration,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TemplateBuildProgressEvent) Reset() {
 	*x = TemplateBuildProgressEvent{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[27]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2879,7 +3143,7 @@ func (x *TemplateBuildProgressEvent) String() string {
 func (*TemplateBuildProgressEvent) ProtoMessage() {}
 
 func (x *TemplateBuildProgressEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[27]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2892,7 +3156,7 @@ func (x *TemplateBuildProgressEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateBuildProgressEvent.ProtoReflect.Descriptor instead.
 func (*TemplateBuildProgressEvent) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{27}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *TemplateBuildProgressEvent) GetTimestamp() *timestamppb.Timestamp {
@@ -2930,6 +3194,13 @@ func (x *TemplateBuildProgressEvent) GetMessage() string {
 	return ""
 }
 
+func (x *TemplateBuildProgressEvent) GetDuration() *durationpb.Duration {
+	if x != nil {
+		return x.Duration
+	}
+	return nil
+}
+
 type TemplateBuildEvent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Event:
@@ -2943,7 +3214,7 @@ type TemplateBuildEvent struct {
 
 func (x *TemplateBuildEvent) Reset() {
 	*x = TemplateBuildEvent{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[28]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2955,7 +3226,7 @@ func (x *TemplateBuildEvent) String() string {
 func (*TemplateBuildEvent) ProtoMessage() {}
 
 func (x *TemplateBuildEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[28]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2968,7 +3239,7 @@ func (x *TemplateBuildEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateBuildEvent.ProtoReflect.Descriptor instead.
 func (*TemplateBuildEvent) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{28}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *TemplateBuildEvent) GetEvent() isTemplateBuildEvent_Event {
@@ -3018,14 +3289,22 @@ type TemplateBuildProvenance struct {
 	ResolvedGitCommitSha *string                `protobuf:"bytes,2,opt,name=resolved_git_commit_sha,json=resolvedGitCommitSha,proto3,oneof" json:"resolved_git_commit_sha,omitempty"`
 	BuildSecretKeys      []string               `protobuf:"bytes,3,rep,name=build_secret_keys,json=buildSecretKeys,proto3" json:"build_secret_keys,omitempty"`
 	// The default user the build recorded for sessions from its snapshot.
-	DefaultUser   *string `protobuf:"bytes,4,opt,name=default_user,json=defaultUser,proto3,oneof" json:"default_user,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	DefaultUser          *string `protobuf:"bytes,4,opt,name=default_user,json=defaultUser,proto3,oneof" json:"default_user,omitempty"`
+	ContainerImageRef    *string `protobuf:"bytes,9,opt,name=container_image_ref,json=containerImageRef,proto3,oneof" json:"container_image_ref,omitempty"`
+	ContainerImageDigest *string `protobuf:"bytes,5,opt,name=container_image_digest,json=containerImageDigest,proto3,oneof" json:"container_image_digest,omitempty"`
+	// The workspace registry credential the build pulled with; unset for an anonymous pull.
+	ContainerImageCredentialId *string `protobuf:"bytes,6,opt,name=container_image_credential_id,json=containerImageCredentialId,proto3,oneof" json:"container_image_credential_id,omitempty"`
+	// SHA-256 of the uploaded build context the build used.
+	UploadedContextSha256 *string `protobuf:"bytes,7,opt,name=uploaded_context_sha256,json=uploadedContextSha256,proto3,oneof" json:"uploaded_context_sha256,omitempty"`
+	// SHA-256 of the Dockerfile the build translated.
+	DockerfileSha256 *string `protobuf:"bytes,8,opt,name=dockerfile_sha256,json=dockerfileSha256,proto3,oneof" json:"dockerfile_sha256,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *TemplateBuildProvenance) Reset() {
 	*x = TemplateBuildProvenance{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[29]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3037,7 +3316,7 @@ func (x *TemplateBuildProvenance) String() string {
 func (*TemplateBuildProvenance) ProtoMessage() {}
 
 func (x *TemplateBuildProvenance) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[29]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3050,7 +3329,7 @@ func (x *TemplateBuildProvenance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateBuildProvenance.ProtoReflect.Descriptor instead.
 func (*TemplateBuildProvenance) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{29}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *TemplateBuildProvenance) GetRequestedGitRef() string {
@@ -3081,6 +3360,41 @@ func (x *TemplateBuildProvenance) GetDefaultUser() string {
 	return ""
 }
 
+func (x *TemplateBuildProvenance) GetContainerImageRef() string {
+	if x != nil && x.ContainerImageRef != nil {
+		return *x.ContainerImageRef
+	}
+	return ""
+}
+
+func (x *TemplateBuildProvenance) GetContainerImageDigest() string {
+	if x != nil && x.ContainerImageDigest != nil {
+		return *x.ContainerImageDigest
+	}
+	return ""
+}
+
+func (x *TemplateBuildProvenance) GetContainerImageCredentialId() string {
+	if x != nil && x.ContainerImageCredentialId != nil {
+		return *x.ContainerImageCredentialId
+	}
+	return ""
+}
+
+func (x *TemplateBuildProvenance) GetUploadedContextSha256() string {
+	if x != nil && x.UploadedContextSha256 != nil {
+		return *x.UploadedContextSha256
+	}
+	return ""
+}
+
+func (x *TemplateBuildProvenance) GetDockerfileSha256() string {
+	if x != nil && x.DockerfileSha256 != nil {
+		return *x.DockerfileSha256
+	}
+	return ""
+}
+
 type TemplateBuildFailure struct {
 	state         protoimpl.MessageState      `protogen:"open.v1"`
 	Code          string                      `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
@@ -3092,7 +3406,7 @@ type TemplateBuildFailure struct {
 
 func (x *TemplateBuildFailure) Reset() {
 	*x = TemplateBuildFailure{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[30]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3104,7 +3418,7 @@ func (x *TemplateBuildFailure) String() string {
 func (*TemplateBuildFailure) ProtoMessage() {}
 
 func (x *TemplateBuildFailure) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[30]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3117,7 +3431,7 @@ func (x *TemplateBuildFailure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateBuildFailure.ProtoReflect.Descriptor instead.
 func (*TemplateBuildFailure) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{30}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *TemplateBuildFailure) GetCode() string {
@@ -3171,7 +3485,7 @@ type Template struct {
 
 func (x *Template) Reset() {
 	*x = Template{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[31]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3183,7 +3497,7 @@ func (x *Template) String() string {
 func (*Template) ProtoMessage() {}
 
 func (x *Template) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[31]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3196,7 +3510,7 @@ func (x *Template) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Template.ProtoReflect.Descriptor instead.
 func (*Template) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{31}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *Template) GetId() string {
@@ -3354,7 +3668,7 @@ type TemplateBuildStorage struct {
 
 func (x *TemplateBuildStorage) Reset() {
 	*x = TemplateBuildStorage{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[32]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3366,7 +3680,7 @@ func (x *TemplateBuildStorage) String() string {
 func (*TemplateBuildStorage) ProtoMessage() {}
 
 func (x *TemplateBuildStorage) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[32]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3379,7 +3693,7 @@ func (x *TemplateBuildStorage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateBuildStorage.ProtoReflect.Descriptor instead.
 func (*TemplateBuildStorage) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{32}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *TemplateBuildStorage) GetTotalBytes() int64 {
@@ -3429,7 +3743,7 @@ type CreateTemplateRequest struct {
 
 func (x *CreateTemplateRequest) Reset() {
 	*x = CreateTemplateRequest{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[33]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3441,7 +3755,7 @@ func (x *CreateTemplateRequest) String() string {
 func (*CreateTemplateRequest) ProtoMessage() {}
 
 func (x *CreateTemplateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[33]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3454,7 +3768,7 @@ func (x *CreateTemplateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTemplateRequest.ProtoReflect.Descriptor instead.
 func (*CreateTemplateRequest) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{33}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *CreateTemplateRequest) GetWorkspaceId() string {
@@ -3544,7 +3858,7 @@ type CreateTemplateResponse struct {
 
 func (x *CreateTemplateResponse) Reset() {
 	*x = CreateTemplateResponse{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[34]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3556,7 +3870,7 @@ func (x *CreateTemplateResponse) String() string {
 func (*CreateTemplateResponse) ProtoMessage() {}
 
 func (x *CreateTemplateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[34]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3569,7 +3883,7 @@ func (x *CreateTemplateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTemplateResponse.ProtoReflect.Descriptor instead.
 func (*CreateTemplateResponse) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{34}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *CreateTemplateResponse) GetTemplate() *Template {
@@ -3595,7 +3909,7 @@ type GetTemplateRequest struct {
 
 func (x *GetTemplateRequest) Reset() {
 	*x = GetTemplateRequest{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[35]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3607,7 +3921,7 @@ func (x *GetTemplateRequest) String() string {
 func (*GetTemplateRequest) ProtoMessage() {}
 
 func (x *GetTemplateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[35]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3620,7 +3934,7 @@ func (x *GetTemplateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTemplateRequest.ProtoReflect.Descriptor instead.
 func (*GetTemplateRequest) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{35}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *GetTemplateRequest) GetTemplateId() string {
@@ -3639,7 +3953,7 @@ type GetTemplateResponse struct {
 
 func (x *GetTemplateResponse) Reset() {
 	*x = GetTemplateResponse{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[36]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3651,7 +3965,7 @@ func (x *GetTemplateResponse) String() string {
 func (*GetTemplateResponse) ProtoMessage() {}
 
 func (x *GetTemplateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[36]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3664,7 +3978,7 @@ func (x *GetTemplateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTemplateResponse.ProtoReflect.Descriptor instead.
 func (*GetTemplateResponse) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{36}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *GetTemplateResponse) GetTemplate() *Template {
@@ -3695,7 +4009,7 @@ type ListTemplatesRequest struct {
 
 func (x *ListTemplatesRequest) Reset() {
 	*x = ListTemplatesRequest{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[37]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3707,7 +4021,7 @@ func (x *ListTemplatesRequest) String() string {
 func (*ListTemplatesRequest) ProtoMessage() {}
 
 func (x *ListTemplatesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[37]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3720,7 +4034,7 @@ func (x *ListTemplatesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTemplatesRequest.ProtoReflect.Descriptor instead.
 func (*ListTemplatesRequest) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{37}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ListTemplatesRequest) GetWorkspaceId() string {
@@ -3797,7 +4111,7 @@ type ListTemplatesResponse struct {
 
 func (x *ListTemplatesResponse) Reset() {
 	*x = ListTemplatesResponse{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[38]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3809,7 +4123,7 @@ func (x *ListTemplatesResponse) String() string {
 func (*ListTemplatesResponse) ProtoMessage() {}
 
 func (x *ListTemplatesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[38]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3822,7 +4136,7 @@ func (x *ListTemplatesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTemplatesResponse.ProtoReflect.Descriptor instead.
 func (*ListTemplatesResponse) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{38}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ListTemplatesResponse) GetTemplates() []*Template {
@@ -3856,7 +4170,7 @@ type TemplateListStateCount struct {
 
 func (x *TemplateListStateCount) Reset() {
 	*x = TemplateListStateCount{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[39]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3868,7 +4182,7 @@ func (x *TemplateListStateCount) String() string {
 func (*TemplateListStateCount) ProtoMessage() {}
 
 func (x *TemplateListStateCount) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[39]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3881,7 +4195,7 @@ func (x *TemplateListStateCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateListStateCount.ProtoReflect.Descriptor instead.
 func (*TemplateListStateCount) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{39}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *TemplateListStateCount) GetState() TemplateListState {
@@ -3909,7 +4223,7 @@ type TemplateListFacets struct {
 
 func (x *TemplateListFacets) Reset() {
 	*x = TemplateListFacets{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[40]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3921,7 +4235,7 @@ func (x *TemplateListFacets) String() string {
 func (*TemplateListFacets) ProtoMessage() {}
 
 func (x *TemplateListFacets) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[40]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3934,7 +4248,7 @@ func (x *TemplateListFacets) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateListFacets.ProtoReflect.Descriptor instead.
 func (*TemplateListFacets) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{40}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *TemplateListFacets) GetTotal() int64 {
@@ -3969,7 +4283,7 @@ type UpdateTemplateRequest struct {
 
 func (x *UpdateTemplateRequest) Reset() {
 	*x = UpdateTemplateRequest{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[41]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3981,7 +4295,7 @@ func (x *UpdateTemplateRequest) String() string {
 func (*UpdateTemplateRequest) ProtoMessage() {}
 
 func (x *UpdateTemplateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[41]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3994,7 +4308,7 @@ func (x *UpdateTemplateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateTemplateRequest.ProtoReflect.Descriptor instead.
 func (*UpdateTemplateRequest) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{41}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *UpdateTemplateRequest) GetTemplateId() string {
@@ -4077,7 +4391,7 @@ type UpdateTemplateResponse struct {
 
 func (x *UpdateTemplateResponse) Reset() {
 	*x = UpdateTemplateResponse{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[42]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4089,7 +4403,7 @@ func (x *UpdateTemplateResponse) String() string {
 func (*UpdateTemplateResponse) ProtoMessage() {}
 
 func (x *UpdateTemplateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[42]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4102,7 +4416,7 @@ func (x *UpdateTemplateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateTemplateResponse.ProtoReflect.Descriptor instead.
 func (*UpdateTemplateResponse) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{42}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *UpdateTemplateResponse) GetTemplate() *Template {
@@ -4129,7 +4443,7 @@ type DeleteTemplateRequest struct {
 
 func (x *DeleteTemplateRequest) Reset() {
 	*x = DeleteTemplateRequest{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[43]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4141,7 +4455,7 @@ func (x *DeleteTemplateRequest) String() string {
 func (*DeleteTemplateRequest) ProtoMessage() {}
 
 func (x *DeleteTemplateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[43]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4154,7 +4468,7 @@ func (x *DeleteTemplateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteTemplateRequest.ProtoReflect.Descriptor instead.
 func (*DeleteTemplateRequest) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{43}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *DeleteTemplateRequest) GetTemplateId() string {
@@ -4180,7 +4494,7 @@ type DeleteTemplateResponse struct {
 
 func (x *DeleteTemplateResponse) Reset() {
 	*x = DeleteTemplateResponse{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[44]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4192,7 +4506,7 @@ func (x *DeleteTemplateResponse) String() string {
 func (*DeleteTemplateResponse) ProtoMessage() {}
 
 func (x *DeleteTemplateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[44]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4205,7 +4519,7 @@ func (x *DeleteTemplateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteTemplateResponse.ProtoReflect.Descriptor instead.
 func (*DeleteTemplateResponse) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{44}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *DeleteTemplateResponse) GetTemplate() *Template {
@@ -4230,7 +4544,7 @@ type BuildTemplateRequest struct {
 
 func (x *BuildTemplateRequest) Reset() {
 	*x = BuildTemplateRequest{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[45]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4242,7 +4556,7 @@ func (x *BuildTemplateRequest) String() string {
 func (*BuildTemplateRequest) ProtoMessage() {}
 
 func (x *BuildTemplateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[45]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4255,7 +4569,7 @@ func (x *BuildTemplateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildTemplateRequest.ProtoReflect.Descriptor instead.
 func (*BuildTemplateRequest) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{45}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *BuildTemplateRequest) GetTemplateId() string {
@@ -4303,7 +4617,7 @@ type BuildTemplateResponse struct {
 
 func (x *BuildTemplateResponse) Reset() {
 	*x = BuildTemplateResponse{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[46]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4315,7 +4629,7 @@ func (x *BuildTemplateResponse) String() string {
 func (*BuildTemplateResponse) ProtoMessage() {}
 
 func (x *BuildTemplateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[46]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4328,7 +4642,7 @@ func (x *BuildTemplateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildTemplateResponse.ProtoReflect.Descriptor instead.
 func (*BuildTemplateResponse) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{46}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *BuildTemplateResponse) GetBuild() *TemplateBuild {
@@ -4355,7 +4669,7 @@ type TemplateWarning struct {
 
 func (x *TemplateWarning) Reset() {
 	*x = TemplateWarning{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[47]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4367,7 +4681,7 @@ func (x *TemplateWarning) String() string {
 func (*TemplateWarning) ProtoMessage() {}
 
 func (x *TemplateWarning) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[47]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4380,7 +4694,7 @@ func (x *TemplateWarning) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateWarning.ProtoReflect.Descriptor instead.
 func (*TemplateWarning) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{47}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *TemplateWarning) GetCode() TemplateWarningCode {
@@ -4406,7 +4720,7 @@ type CancelTemplateBuildRequest struct {
 
 func (x *CancelTemplateBuildRequest) Reset() {
 	*x = CancelTemplateBuildRequest{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[48]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4418,7 +4732,7 @@ func (x *CancelTemplateBuildRequest) String() string {
 func (*CancelTemplateBuildRequest) ProtoMessage() {}
 
 func (x *CancelTemplateBuildRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[48]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4431,7 +4745,7 @@ func (x *CancelTemplateBuildRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelTemplateBuildRequest.ProtoReflect.Descriptor instead.
 func (*CancelTemplateBuildRequest) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{48}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *CancelTemplateBuildRequest) GetBuildId() string {
@@ -4450,7 +4764,7 @@ type CancelTemplateBuildResponse struct {
 
 func (x *CancelTemplateBuildResponse) Reset() {
 	*x = CancelTemplateBuildResponse{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[49]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4462,7 +4776,7 @@ func (x *CancelTemplateBuildResponse) String() string {
 func (*CancelTemplateBuildResponse) ProtoMessage() {}
 
 func (x *CancelTemplateBuildResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[49]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4475,7 +4789,7 @@ func (x *CancelTemplateBuildResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelTemplateBuildResponse.ProtoReflect.Descriptor instead.
 func (*CancelTemplateBuildResponse) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{49}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *CancelTemplateBuildResponse) GetBuild() *TemplateBuild {
@@ -4494,7 +4808,7 @@ type GetTemplateBuildRequest struct {
 
 func (x *GetTemplateBuildRequest) Reset() {
 	*x = GetTemplateBuildRequest{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[50]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4506,7 +4820,7 @@ func (x *GetTemplateBuildRequest) String() string {
 func (*GetTemplateBuildRequest) ProtoMessage() {}
 
 func (x *GetTemplateBuildRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[50]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4519,7 +4833,7 @@ func (x *GetTemplateBuildRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTemplateBuildRequest.ProtoReflect.Descriptor instead.
 func (*GetTemplateBuildRequest) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{50}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *GetTemplateBuildRequest) GetBuildId() string {
@@ -4538,7 +4852,7 @@ type GetTemplateBuildResponse struct {
 
 func (x *GetTemplateBuildResponse) Reset() {
 	*x = GetTemplateBuildResponse{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[51]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4550,7 +4864,7 @@ func (x *GetTemplateBuildResponse) String() string {
 func (*GetTemplateBuildResponse) ProtoMessage() {}
 
 func (x *GetTemplateBuildResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[51]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4563,7 +4877,7 @@ func (x *GetTemplateBuildResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTemplateBuildResponse.ProtoReflect.Descriptor instead.
 func (*GetTemplateBuildResponse) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{51}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *GetTemplateBuildResponse) GetBuild() *TemplateBuild {
@@ -4582,7 +4896,7 @@ type ListActiveTemplateBuildsRequest struct {
 
 func (x *ListActiveTemplateBuildsRequest) Reset() {
 	*x = ListActiveTemplateBuildsRequest{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[52]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4594,7 +4908,7 @@ func (x *ListActiveTemplateBuildsRequest) String() string {
 func (*ListActiveTemplateBuildsRequest) ProtoMessage() {}
 
 func (x *ListActiveTemplateBuildsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[52]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4607,7 +4921,7 @@ func (x *ListActiveTemplateBuildsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListActiveTemplateBuildsRequest.ProtoReflect.Descriptor instead.
 func (*ListActiveTemplateBuildsRequest) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{52}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *ListActiveTemplateBuildsRequest) GetTemplateId() string {
@@ -4626,7 +4940,7 @@ type ListActiveTemplateBuildsResponse struct {
 
 func (x *ListActiveTemplateBuildsResponse) Reset() {
 	*x = ListActiveTemplateBuildsResponse{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[53]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4638,7 +4952,7 @@ func (x *ListActiveTemplateBuildsResponse) String() string {
 func (*ListActiveTemplateBuildsResponse) ProtoMessage() {}
 
 func (x *ListActiveTemplateBuildsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[53]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4651,7 +4965,7 @@ func (x *ListActiveTemplateBuildsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListActiveTemplateBuildsResponse.ProtoReflect.Descriptor instead.
 func (*ListActiveTemplateBuildsResponse) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{53}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *ListActiveTemplateBuildsResponse) GetBuilds() []*TemplateBuild {
@@ -4687,7 +5001,7 @@ type TemplateBuildEntry struct {
 
 func (x *TemplateBuildEntry) Reset() {
 	*x = TemplateBuildEntry{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[54]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4699,7 +5013,7 @@ func (x *TemplateBuildEntry) String() string {
 func (*TemplateBuildEntry) ProtoMessage() {}
 
 func (x *TemplateBuildEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[54]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4712,7 +5026,7 @@ func (x *TemplateBuildEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateBuildEntry.ProtoReflect.Descriptor instead.
 func (*TemplateBuildEntry) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{54}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *TemplateBuildEntry) GetId() string {
@@ -4815,7 +5129,7 @@ type ListTemplateBuildsRequest struct {
 
 func (x *ListTemplateBuildsRequest) Reset() {
 	*x = ListTemplateBuildsRequest{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[55]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4827,7 +5141,7 @@ func (x *ListTemplateBuildsRequest) String() string {
 func (*ListTemplateBuildsRequest) ProtoMessage() {}
 
 func (x *ListTemplateBuildsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[55]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4840,7 +5154,7 @@ func (x *ListTemplateBuildsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTemplateBuildsRequest.ProtoReflect.Descriptor instead.
 func (*ListTemplateBuildsRequest) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{55}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *ListTemplateBuildsRequest) GetTemplateId() string {
@@ -4861,7 +5175,7 @@ type ListTemplateBuildsResponse struct {
 
 func (x *ListTemplateBuildsResponse) Reset() {
 	*x = ListTemplateBuildsResponse{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[56]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4873,7 +5187,7 @@ func (x *ListTemplateBuildsResponse) String() string {
 func (*ListTemplateBuildsResponse) ProtoMessage() {}
 
 func (x *ListTemplateBuildsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[56]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4886,7 +5200,7 @@ func (x *ListTemplateBuildsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTemplateBuildsResponse.ProtoReflect.Descriptor instead.
 func (*ListTemplateBuildsResponse) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{56}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *ListTemplateBuildsResponse) GetBuilds() []*TemplateBuildEntry {
@@ -4912,7 +5226,7 @@ type DeleteTemplateBuildRequest struct {
 
 func (x *DeleteTemplateBuildRequest) Reset() {
 	*x = DeleteTemplateBuildRequest{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[57]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4924,7 +5238,7 @@ func (x *DeleteTemplateBuildRequest) String() string {
 func (*DeleteTemplateBuildRequest) ProtoMessage() {}
 
 func (x *DeleteTemplateBuildRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[57]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4937,7 +5251,7 @@ func (x *DeleteTemplateBuildRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteTemplateBuildRequest.ProtoReflect.Descriptor instead.
 func (*DeleteTemplateBuildRequest) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{57}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *DeleteTemplateBuildRequest) GetBuildId() string {
@@ -4959,7 +5273,7 @@ type DeleteTemplateBuildResponse struct {
 
 func (x *DeleteTemplateBuildResponse) Reset() {
 	*x = DeleteTemplateBuildResponse{}
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[58]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4971,7 +5285,7 @@ func (x *DeleteTemplateBuildResponse) String() string {
 func (*DeleteTemplateBuildResponse) ProtoMessage() {}
 
 func (x *DeleteTemplateBuildResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[58]
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4984,7 +5298,7 @@ func (x *DeleteTemplateBuildResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteTemplateBuildResponse.ProtoReflect.Descriptor instead.
 func (*DeleteTemplateBuildResponse) Descriptor() ([]byte, []int) {
-	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{58}
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *DeleteTemplateBuildResponse) GetBuildId() string {
@@ -5008,11 +5322,541 @@ func (x *DeleteTemplateBuildResponse) GetCleanupPending() bool {
 	return false
 }
 
+// A build context archive uploaded to a workspace: a tar file, optionally gzip- or zstd-compressed, named by the
+// SHA-256 of its bytes. It expires context_ttl after its last use and is never visible to other workspaces.
+type TemplateContextArchive struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Sha256        string                 `protobuf:"bytes,1,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	WorkspaceId   string                 `protobuf:"bytes,2,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	SizeBytes     int64                  `protobuf:"varint,3,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TemplateContextArchive) Reset() {
+	*x = TemplateContextArchive{}
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TemplateContextArchive) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TemplateContextArchive) ProtoMessage() {}
+
+func (x *TemplateContextArchive) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TemplateContextArchive.ProtoReflect.Descriptor instead.
+func (*TemplateContextArchive) Descriptor() ([]byte, []int) {
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *TemplateContextArchive) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+func (x *TemplateContextArchive) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *TemplateContextArchive) GetSizeBytes() int64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+func (x *TemplateContextArchive) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *TemplateContextArchive) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+type GetTemplateContextRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId   string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	Sha256        string                 `protobuf:"bytes,2,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetTemplateContextRequest) Reset() {
+	*x = GetTemplateContextRequest{}
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetTemplateContextRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetTemplateContextRequest) ProtoMessage() {}
+
+func (x *GetTemplateContextRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetTemplateContextRequest.ProtoReflect.Descriptor instead.
+func (*GetTemplateContextRequest) Descriptor() ([]byte, []int) {
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{63}
+}
+
+func (x *GetTemplateContextRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *GetTemplateContextRequest) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+type GetTemplateContextResponse struct {
+	state         protoimpl.MessageState  `protogen:"open.v1"`
+	Context       *TemplateContextArchive `protobuf:"bytes,1,opt,name=context,proto3" json:"context,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetTemplateContextResponse) Reset() {
+	*x = GetTemplateContextResponse{}
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[64]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetTemplateContextResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetTemplateContextResponse) ProtoMessage() {}
+
+func (x *GetTemplateContextResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[64]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetTemplateContextResponse.ProtoReflect.Descriptor instead.
+func (*GetTemplateContextResponse) Descriptor() ([]byte, []int) {
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{64}
+}
+
+func (x *GetTemplateContextResponse) GetContext() *TemplateContextArchive {
+	if x != nil {
+		return x.Context
+	}
+	return nil
+}
+
+type BeginTemplateContextUploadRequest struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	Sha256      string                 `protobuf:"bytes,2,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	SizeBytes   int64                  `protobuf:"varint,3,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	// The Dockerfile that reads this archive. When set, it is checked first, and the upload is refused with the error
+	// creating the template would return, before any byte is sent.
+	Dockerfile    *TemplateDockerfile `protobuf:"bytes,4,opt,name=dockerfile,proto3" json:"dockerfile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BeginTemplateContextUploadRequest) Reset() {
+	*x = BeginTemplateContextUploadRequest{}
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[65]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BeginTemplateContextUploadRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BeginTemplateContextUploadRequest) ProtoMessage() {}
+
+func (x *BeginTemplateContextUploadRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[65]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BeginTemplateContextUploadRequest.ProtoReflect.Descriptor instead.
+func (*BeginTemplateContextUploadRequest) Descriptor() ([]byte, []int) {
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{65}
+}
+
+func (x *BeginTemplateContextUploadRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *BeginTemplateContextUploadRequest) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+func (x *BeginTemplateContextUploadRequest) GetSizeBytes() int64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+func (x *BeginTemplateContextUploadRequest) GetDockerfile() *TemplateDockerfile {
+	if x != nil {
+		return x.Dockerfile
+	}
+	return nil
+}
+
+type BeginTemplateContextUploadResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Set when the workspace already holds this archive: nothing needs uploading.
+	Context  *TemplateContextArchive `protobuf:"bytes,1,opt,name=context,proto3" json:"context,omitempty"`
+	UploadId string                  `protobuf:"bytes,2,opt,name=upload_id,json=uploadId,proto3" json:"upload_id,omitempty"`
+	// Every part but the last is exactly this size; the last holds the remainder.
+	PartSizeBytes int64 `protobuf:"varint,3,opt,name=part_size_bytes,json=partSizeBytes,proto3" json:"part_size_bytes,omitempty"`
+	PartCount     int32 `protobuf:"varint,4,opt,name=part_count,json=partCount,proto3" json:"part_count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BeginTemplateContextUploadResponse) Reset() {
+	*x = BeginTemplateContextUploadResponse{}
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[66]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BeginTemplateContextUploadResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BeginTemplateContextUploadResponse) ProtoMessage() {}
+
+func (x *BeginTemplateContextUploadResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[66]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BeginTemplateContextUploadResponse.ProtoReflect.Descriptor instead.
+func (*BeginTemplateContextUploadResponse) Descriptor() ([]byte, []int) {
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{66}
+}
+
+func (x *BeginTemplateContextUploadResponse) GetContext() *TemplateContextArchive {
+	if x != nil {
+		return x.Context
+	}
+	return nil
+}
+
+func (x *BeginTemplateContextUploadResponse) GetUploadId() string {
+	if x != nil {
+		return x.UploadId
+	}
+	return ""
+}
+
+func (x *BeginTemplateContextUploadResponse) GetPartSizeBytes() int64 {
+	if x != nil {
+		return x.PartSizeBytes
+	}
+	return 0
+}
+
+func (x *BeginTemplateContextUploadResponse) GetPartCount() int32 {
+	if x != nil {
+		return x.PartCount
+	}
+	return 0
+}
+
+type UploadTemplateContextPartRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId   string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	Sha256        string                 `protobuf:"bytes,2,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	UploadId      string                 `protobuf:"bytes,3,opt,name=upload_id,json=uploadId,proto3" json:"upload_id,omitempty"`
+	PartNumber    int32                  `protobuf:"varint,4,opt,name=part_number,json=partNumber,proto3" json:"part_number,omitempty"`
+	Data          []byte                 `protobuf:"bytes,5,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UploadTemplateContextPartRequest) Reset() {
+	*x = UploadTemplateContextPartRequest{}
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[67]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UploadTemplateContextPartRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UploadTemplateContextPartRequest) ProtoMessage() {}
+
+func (x *UploadTemplateContextPartRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[67]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UploadTemplateContextPartRequest.ProtoReflect.Descriptor instead.
+func (*UploadTemplateContextPartRequest) Descriptor() ([]byte, []int) {
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{67}
+}
+
+func (x *UploadTemplateContextPartRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *UploadTemplateContextPartRequest) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+func (x *UploadTemplateContextPartRequest) GetUploadId() string {
+	if x != nil {
+		return x.UploadId
+	}
+	return ""
+}
+
+func (x *UploadTemplateContextPartRequest) GetPartNumber() int32 {
+	if x != nil {
+		return x.PartNumber
+	}
+	return 0
+}
+
+func (x *UploadTemplateContextPartRequest) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+type UploadTemplateContextPartResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UploadTemplateContextPartResponse) Reset() {
+	*x = UploadTemplateContextPartResponse{}
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[68]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UploadTemplateContextPartResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UploadTemplateContextPartResponse) ProtoMessage() {}
+
+func (x *UploadTemplateContextPartResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[68]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UploadTemplateContextPartResponse.ProtoReflect.Descriptor instead.
+func (*UploadTemplateContextPartResponse) Descriptor() ([]byte, []int) {
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{68}
+}
+
+type CompleteTemplateContextUploadRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId   string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	Sha256        string                 `protobuf:"bytes,2,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	UploadId      string                 `protobuf:"bytes,3,opt,name=upload_id,json=uploadId,proto3" json:"upload_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompleteTemplateContextUploadRequest) Reset() {
+	*x = CompleteTemplateContextUploadRequest{}
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[69]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteTemplateContextUploadRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteTemplateContextUploadRequest) ProtoMessage() {}
+
+func (x *CompleteTemplateContextUploadRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[69]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteTemplateContextUploadRequest.ProtoReflect.Descriptor instead.
+func (*CompleteTemplateContextUploadRequest) Descriptor() ([]byte, []int) {
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{69}
+}
+
+func (x *CompleteTemplateContextUploadRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *CompleteTemplateContextUploadRequest) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+func (x *CompleteTemplateContextUploadRequest) GetUploadId() string {
+	if x != nil {
+		return x.UploadId
+	}
+	return ""
+}
+
+type CompleteTemplateContextUploadResponse struct {
+	state         protoimpl.MessageState  `protogen:"open.v1"`
+	Context       *TemplateContextArchive `protobuf:"bytes,1,opt,name=context,proto3" json:"context,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompleteTemplateContextUploadResponse) Reset() {
+	*x = CompleteTemplateContextUploadResponse{}
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[70]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteTemplateContextUploadResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteTemplateContextUploadResponse) ProtoMessage() {}
+
+func (x *CompleteTemplateContextUploadResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_sandbox_v1_template_proto_msgTypes[70]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteTemplateContextUploadResponse.ProtoReflect.Descriptor instead.
+func (*CompleteTemplateContextUploadResponse) Descriptor() ([]byte, []int) {
+	return file_tenki_sandbox_v1_template_proto_rawDescGZIP(), []int{70}
+}
+
+func (x *CompleteTemplateContextUploadResponse) GetContext() *TemplateContextArchive {
+	if x != nil {
+		return x.Context
+	}
+	return nil
+}
+
 var File_tenki_sandbox_v1_template_proto protoreflect.FileDescriptor
 
 const file_tenki_sandbox_v1_template_proto_rawDesc = "" +
 	"\n" +
-	"\x1ftenki/sandbox/v1/template.proto\x12\x10tenki.sandbox.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1ftenki/sandbox/v1/registry.proto\x1a\"tenki/sandbox/v1/secret_file.proto\"\xaa\x03\n" +
+	"\x1ftenki/sandbox/v1/template.proto\x12\x10tenki.sandbox.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1ftenki/sandbox/v1/registry.proto\x1a\"tenki/sandbox/v1/secret_file.proto\"\xaa\x03\n" +
 	"\x11TemplateResources\x12'\n" +
 	"\tcpu_cores\x18\x01 \x01(\x05B\n" +
 	"\xbaH\a\x1a\x05\x18\x80\x01(\x00R\bcpuCores\x12\xdb\x01\n" +
@@ -5021,35 +5865,62 @@ const file_tenki_sandbox_v1_template_proto_rawDesc = "" +
 	"\x16memory_mb.aligned_2mib\x12\"memory_mb must be aligned to 2 MiB\x1a\rthis % 2 == 0\x1a\x06\x18\x80\x80 (\x00R\bmemoryMb\x12\x8d\x01\n" +
 	"\fdisk_size_gb\x18\x03 \x01(\x05Bk\xbaHh\xba\x01_\n" +
 	"\x18disk_size_gb.zero_or_min\x12+disk_size_gb must be 0 or between 5 and 100\x1a\x16this == 0 || this >= 5\x1a\x04\x18d(\x00R\n" +
-	"diskSizeGb\"\xe6\x05\n" +
+	"diskSizeGb\"\x9a\a\n" +
 	"\x11TemplateBuildSpec\x12P\n" +
-	"\fspec_version\x18\x01 \x01(\tB-\xbaH*r(R\x11tenki.template.v1R\x13sandbox.template.v1R\vspecVersion\x12:\n" +
-	"\x04base\x18\x02 \x01(\v2\x1e.tenki.sandbox.v1.TemplateBaseB\x06\xbaH\x03\xc8\x01\x01R\x04base\x12+\n" +
+	"\fspec_version\x18\x01 \x01(\tB-\xbaH*r(R\x11tenki.template.v1R\x13sandbox.template.v1R\vspecVersion\x122\n" +
+	"\x04base\x18\x02 \x01(\v2\x1e.tenki.sandbox.v1.TemplateBaseR\x04base\x12+\n" +
 	"\aworkdir\x18\x03 \x01(\tB\x11\xbaH\x0er\f\x18\x80 2\a^$|^/.*R\aworkdir\x12;\n" +
 	"\acontext\x18\x04 \x01(\v2!.tenki.sandbox.v1.TemplateContextR\acontext\x12;\n" +
 	"\x05build\x18\x05 \x01(\v2%.tenki.sandbox.v1.TemplateBuildConfigR\x05build\x12?\n" +
 	"\x05steps\x18\x06 \x03(\v2\x1e.tenki.sandbox.v1.TemplateStepB\t\xbaH\x06\x92\x01\x03\x10\x80\x02R\x05steps\x12;\n" +
 	"\aruntime\x18\a \x01(\v2!.tenki.sandbox.v1.TemplateRuntimeR\aruntime\x12A\n" +
 	"\tresources\x18\b \x01(\v2#.tenki.sandbox.v1.TemplateResourcesR\tresources\x12E\n" +
-	"\x04user\x18\t \x01(\tB1\xbaH.r,\x18 2(^$|^[a-z_][a-z0-9_-]*$|^(0|[1-9][0-9]*)$R\x04user:\x93\x01\xbaH\x8f\x01\x1a\x8c\x01\n" +
-	")template_build_spec.copy_requires_context\x12 copy steps require a Git context\x1a=!this.steps.exists(step, has(step.copy)) || has(this.context)\"\xa4\x02\n" +
+	"\x04user\x18\t \x01(\tB1\xbaH.r,\x18 2(^$|^[a-z_][a-z0-9_-]*$|^(0|[1-9][0-9]*)$R\x04user\x12D\n" +
+	"\n" +
+	"dockerfile\x18\n" +
+	" \x01(\v2$.tenki.sandbox.v1.TemplateDockerfileR\n" +
+	"dockerfile:\x89\x02\xbaH\x85\x02\x1a\x8c\x01\n" +
+	")template_build_spec.copy_requires_context\x12 copy steps require a Git context\x1a=!this.steps.exists(step, has(step.copy)) || has(this.context)\x1at\n" +
+	"&template_build_spec.base_or_dockerfile\x12\"a base or a Dockerfile is required\x1a&has(this.base) || has(this.dockerfile)\"\xb2\x02\n" +
+	"\x12TemplateDockerfile\x12%\n" +
+	"\acontent\x18\x01 \x01(\tB\v\xbaH\br\x06\x10\x01(\x80\x80\x10R\acontent\x12\x84\x01\n" +
+	"\n" +
+	"build_args\x18\x02 \x03(\v23.tenki.sandbox.v1.TemplateDockerfile.BuildArgsEntryB0\xbaH-\x9a\x01*\x10@\"\x1fr\x1d\x18\x80\x012\x18^[A-Za-z_][A-Za-z0-9_]*$*\x05r\x03(\x80@R\tbuildArgs\x120\n" +
+	"\rcredential_id\x18\x03 \x01(\tB\v\xbaH\b\xd8\x01\x01r\x03\xb0\x01\x01R\fcredentialId\x1a<\n" +
+	"\x0eBuildArgsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x96\x03\n" +
 	"\fTemplateBase\x12\x1f\n" +
 	"\x05image\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01H\x00R\x05image\x12+\n" +
 	"\vtemplate_id\x18\x02 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01H\x00R\n" +
 	"templateId\x12+\n" +
 	"\vsnapshot_id\x18\x03 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01H\x00R\n" +
-	"snapshotId:\x8e\x01\xbaH\x8a\x01\x1a\x87\x01\n" +
-	"\x1dtemplate_base.source_required\x12#exactly one base source is required\x1aAhas(this.image) || has(this.template_id) || has(this.snapshot_id)B\b\n" +
-	"\x06source\"\xc4\x01\n" +
+	"snapshotId\x12S\n" +
+	"\x0fcontainer_image\x18\x04 \x01(\v2(.tenki.sandbox.v1.TemplateContainerImageH\x00R\x0econtainerImage:\xab\x01\xbaH\xa7\x01\x1a\xa4\x01\n" +
+	"\x1dtemplate_base.source_required\x12#exactly one base source is required\x1a^has(this.image) || has(this.template_id) || has(this.snapshot_id) || has(this.container_image)B\b\n" +
+	"\x06source\"\xf3\x02\n" +
+	"\x16TemplateContainerImage\x12\x1c\n" +
+	"\x03ref\x18\x01 \x01(\tB\n" +
+	"\xbaH\ar\x05\x10\x01\x18\x80\x04R\x03ref\x12#\n" +
+	"\bplatform\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x18@R\bplatform\x125\n" +
+	"\x04user\x18\x03 \x01(\tB!\xbaH\x1er\x1c\x18\x80\x022\x17^$|^[^:\\s]+(:[^:\\s]+)?$R\x04user\x12u\n" +
+	"\x03env\x18\x04 \x03(\v21.tenki.sandbox.v1.TemplateContainerImage.EnvEntryB0\xbaH-\x9a\x01*\x10@\"\x1fr\x1d\x18\x80\x012\x18^[A-Za-z_][A-Za-z0-9_]*$*\x05r\x03(\x80@R\x03env\x120\n" +
+	"\rcredential_id\x18\x05 \x01(\tB\v\xbaH\b\xd8\x01\x01r\x03\xb0\x01\x01R\fcredentialId\x1a6\n" +
+	"\bEnvEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc4\x01\n" +
 	"\x0fTemplateContext\x12G\n" +
 	"\x06source\x18\x01 \x01(\v2'.tenki.sandbox.v1.TemplateContextSourceB\x06\xbaH\x03\xc8\x01\x01R\x06source\x12>\n" +
 	"\bcheckout\x18\x02 \x01(\v2\".tenki.sandbox.v1.TemplateCheckoutR\bcheckout\x12(\n" +
 	"\x06ignore\x18\x03 \x03(\tB\x10\xbaH\r\x92\x01\n" +
-	"\x10\x80\x02\"\x05r\x03\x18\x80 R\x06ignore\"\xb9\x01\n" +
+	"\x10\x80\x02\"\x05r\x03\x18\x80 R\x06ignore\"\xa1\x02\n" +
 	"\x15TemplateContextSource\x128\n" +
-	"\x03git\x18\x01 \x01(\v2$.tenki.sandbox.v1.TemplateGitContextH\x00R\x03git:\\\xbaHY\x1aW\n" +
-	"$template_context_source.git_required\x12 a Git context source is required\x1a\rhas(this.git)B\b\n" +
-	"\x06source\"R\n" +
+	"\x03git\x18\x01 \x01(\v2$.tenki.sandbox.v1.TemplateGitContextH\x00R\x03git\x12C\n" +
+	"\x06upload\x18\x02 \x01(\v2).tenki.sandbox.v1.TemplateUploadedContextH\x00R\x06upload:\x7f\xbaH|\x1az\n" +
+	"'template_context_source.source_required\x12,a Git or uploaded context source is required\x1a!has(this.git) || has(this.upload)B\b\n" +
+	"\x06source\"H\n" +
+	"\x17TemplateUploadedContext\x12-\n" +
+	"\x06sha256\x18\x01 \x01(\tB\x15\xbaH\x12r\x102\x0e^[0-9a-f]{64}$R\x06sha256\"R\n" +
 	"\x12TemplateGitContext\x12\x1e\n" +
 	"\x04repo\x18\x01 \x01(\tB\n" +
 	"\xbaH\ar\x05\x10\x01\x18\x80 R\x04repo\x12\x1c\n" +
@@ -5151,12 +6022,15 @@ const file_tenki_sandbox_v1_template_proto_rawDesc = "" +
 	")template_runtime.snapshot_mode_build_only\x12-snapshot_mode is only valid for build runtime\x1a+this.snapshot_mode == 0 || this.run_at == 2\x1a\x9c\x01\n" +
 	"$template_runtime.environment_targets\x12=secret_env and variable_env together allow at most 64 targets\x1a5size(this.secret_env) + size(this.variable_env) <= 64B\f\n" +
 	"\n" +
-	"entrypoint\"\x90\x02\n" +
+	"entrypoint\"\xe9\x03\n" +
 	"\x14TemplateStartRuntime\x12\x18\n" +
 	"\acommand\x18\x01 \x01(\tR\acommand\x12#\n" +
 	"\x04argv\x18\x02 \x03(\tB\x0f\xbaH\f\x92\x01\t\x10\x80\b\"\x04r\x02\x10\x01R\x04argv\x12+\n" +
-	"\aworkdir\x18\x03 \x01(\tB\x11\xbaH\x0er\f\x18\x80 2\a^$|^/.*R\aworkdir:\x8b\x01\xbaH\x87\x01\x1a\x84\x01\n" +
-	"&template_start_runtime.command_or_argv\x12*exactly one of command or argv is required\x1a.(this.command != '') != (this.argv.size() > 0)\"\xec\x03\n" +
+	"\aworkdir\x18\x03 \x01(\tB\x11\xbaH\x0er\f\x18\x80 2\a^$|^/.*R\aworkdir\x12\x1d\n" +
+	"\n" +
+	"from_image\x18\x04 \x01(\bR\tfromImage:\xc5\x02\xbaH\xc1\x02\x1a\x97\x01\n" +
+	"&template_start_runtime.command_or_argv\x12*exactly one of command or argv is required\x1aAthis.from_image || (this.command != '') != (this.argv.size() > 0)\x1a\xa4\x01\n" +
+	"+template_start_runtime.from_image_exclusive\x122from_image cannot be combined with command or argv\x1aA!this.from_image || (this.command == '' && this.argv.size() == 0)\"\xec\x03\n" +
 	"\x1dTemplateProcessComposeRuntime\x12+\n" +
 	"\vconfig_path\x18\x01 \x01(\tB\n" +
 	"\xbaH\ar\x05\x10\x01\x18\x80 R\n" +
@@ -5234,27 +6108,39 @@ const file_tenki_sandbox_v1_template_proto_rawDesc = "" +
 	"\x05phase\x18\x02 \x01(\tR\x05phase\x12@\n" +
 	"\x04step\x18\x03 \x01(\v2,.tenki.sandbox.v1.TemplateBuildStepReferenceR\x04step\x12@\n" +
 	"\x06stream\x18\x04 \x01(\x0e2(.tenki.sandbox.v1.TemplateBuildLogStreamR\x06stream\x12\x12\n" +
-	"\x04data\x18\x05 \x01(\tR\x04data\"\x9d\x02\n" +
+	"\x04data\x18\x05 \x01(\tR\x04data\"\xe6\x02\n" +
 	"\x1aTemplateBuildProgressEvent\x128\n" +
 	"\ttimestamp\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\ttimestamp\x12\x14\n" +
 	"\x05phase\x18\x02 \x01(\tR\x05phase\x12@\n" +
 	"\x04step\x18\x03 \x01(\v2,.tenki.sandbox.v1.TemplateBuildStepReferenceR\x04step\x12B\n" +
 	"\x05state\x18\x04 \x01(\x0e2,.tenki.sandbox.v1.TemplateBuildProgressStateR\x05state\x12\x1d\n" +
-	"\amessage\x18\x05 \x01(\tH\x00R\amessage\x88\x01\x01B\n" +
+	"\amessage\x18\x05 \x01(\tH\x00R\amessage\x88\x01\x01\x12:\n" +
+	"\bduration\x18\x06 \x01(\v2\x19.google.protobuf.DurationH\x01R\bduration\x88\x01\x01B\n" +
 	"\n" +
-	"\b_message\"\xa6\x01\n" +
+	"\b_messageB\v\n" +
+	"\t_duration\"\xa6\x01\n" +
 	"\x12TemplateBuildEvent\x12;\n" +
 	"\x03log\x18\x01 \x01(\v2'.tenki.sandbox.v1.TemplateBuildLogEventH\x00R\x03log\x12J\n" +
 	"\bprogress\x18\x02 \x01(\v2,.tenki.sandbox.v1.TemplateBuildProgressEventH\x00R\bprogressB\a\n" +
-	"\x05event\"\xc3\x02\n" +
+	"\x05event\"\x8f\x06\n" +
 	"\x17TemplateBuildProvenance\x12/\n" +
 	"\x11requested_git_ref\x18\x01 \x01(\tH\x00R\x0frequestedGitRef\x88\x01\x01\x12`\n" +
 	"\x17resolved_git_commit_sha\x18\x02 \x01(\tB$\xbaH!r\x1f2\x1d^([0-9a-f]{40}|[0-9a-f]{64})$H\x01R\x14resolvedGitCommitSha\x88\x01\x01\x12*\n" +
 	"\x11build_secret_keys\x18\x03 \x03(\tR\x0fbuildSecretKeys\x12&\n" +
-	"\fdefault_user\x18\x04 \x01(\tH\x02R\vdefaultUser\x88\x01\x01B\x14\n" +
+	"\fdefault_user\x18\x04 \x01(\tH\x02R\vdefaultUser\x88\x01\x01\x123\n" +
+	"\x13container_image_ref\x18\t \x01(\tH\x03R\x11containerImageRef\x88\x01\x01\x12W\n" +
+	"\x16container_image_digest\x18\x05 \x01(\tB\x1c\xbaH\x19r\x172\x15^sha256:[0-9a-f]{64}$H\x04R\x14containerImageDigest\x88\x01\x01\x12F\n" +
+	"\x1dcontainer_image_credential_id\x18\x06 \x01(\tH\x05R\x1acontainerImageCredentialId\x88\x01\x01\x12;\n" +
+	"\x17uploaded_context_sha256\x18\a \x01(\tH\x06R\x15uploadedContextSha256\x88\x01\x01\x120\n" +
+	"\x11dockerfile_sha256\x18\b \x01(\tH\aR\x10dockerfileSha256\x88\x01\x01B\x14\n" +
 	"\x12_requested_git_refB\x1a\n" +
 	"\x18_resolved_git_commit_shaB\x0f\n" +
-	"\r_default_user\"\x86\x01\n" +
+	"\r_default_userB\x16\n" +
+	"\x14_container_image_refB\x19\n" +
+	"\x17_container_image_digestB \n" +
+	"\x1e_container_image_credential_idB\x1a\n" +
+	"\x18_uploaded_context_sha256B\x14\n" +
+	"\x12_dockerfile_sha256\"\x86\x01\n" +
 	"\x14TemplateBuildFailure\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12@\n" +
@@ -5454,7 +6340,50 @@ const file_tenki_sandbox_v1_template_proto_rawDesc = "" +
 	"\bbuild_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\abuildId\x12\x1f\n" +
 	"\vfreed_bytes\x18\x02 \x01(\x03R\n" +
 	"freedBytes\x12'\n" +
-	"\x0fcleanup_pending\x18\x03 \x01(\bR\x0ecleanupPending*\xe2\x01\n" +
+	"\x0fcleanup_pending\x18\x03 \x01(\bR\x0ecleanupPending\"\xe8\x01\n" +
+	"\x16TemplateContextArchive\x12\x16\n" +
+	"\x06sha256\x18\x01 \x01(\tR\x06sha256\x12!\n" +
+	"\fworkspace_id\x18\x02 \x01(\tR\vworkspaceId\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x03 \x01(\x03R\tsizeBytes\x129\n" +
+	"\n" +
+	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
+	"\n" +
+	"expires_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"z\n" +
+	"\x19GetTemplateContextRequest\x12.\n" +
+	"\fworkspace_id\x18\x01 \x01(\tB\v\xbaH\b\xd8\x01\x01r\x03\xb0\x01\x01R\vworkspaceId\x12-\n" +
+	"\x06sha256\x18\x02 \x01(\tB\x15\xbaH\x12r\x102\x0e^[0-9a-f]{64}$R\x06sha256\"`\n" +
+	"\x1aGetTemplateContextResponse\x12B\n" +
+	"\acontext\x18\x01 \x01(\v2(.tenki.sandbox.v1.TemplateContextArchiveR\acontext\"\xf0\x01\n" +
+	"!BeginTemplateContextUploadRequest\x12.\n" +
+	"\fworkspace_id\x18\x01 \x01(\tB\v\xbaH\b\xd8\x01\x01r\x03\xb0\x01\x01R\vworkspaceId\x12-\n" +
+	"\x06sha256\x18\x02 \x01(\tB\x15\xbaH\x12r\x102\x0e^[0-9a-f]{64}$R\x06sha256\x12&\n" +
+	"\n" +
+	"size_bytes\x18\x03 \x01(\x03B\a\xbaH\x04\"\x02 \x00R\tsizeBytes\x12D\n" +
+	"\n" +
+	"dockerfile\x18\x04 \x01(\v2$.tenki.sandbox.v1.TemplateDockerfileR\n" +
+	"dockerfile\"\xcc\x01\n" +
+	"\"BeginTemplateContextUploadResponse\x12B\n" +
+	"\acontext\x18\x01 \x01(\v2(.tenki.sandbox.v1.TemplateContextArchiveR\acontext\x12\x1b\n" +
+	"\tupload_id\x18\x02 \x01(\tR\buploadId\x12&\n" +
+	"\x0fpart_size_bytes\x18\x03 \x01(\x03R\rpartSizeBytes\x12\x1d\n" +
+	"\n" +
+	"part_count\x18\x04 \x01(\x05R\tpartCount\"\xf6\x01\n" +
+	" UploadTemplateContextPartRequest\x12.\n" +
+	"\fworkspace_id\x18\x01 \x01(\tB\v\xbaH\b\xd8\x01\x01r\x03\xb0\x01\x01R\vworkspaceId\x12-\n" +
+	"\x06sha256\x18\x02 \x01(\tB\x15\xbaH\x12r\x102\x0e^[0-9a-f]{64}$R\x06sha256\x12$\n" +
+	"\tupload_id\x18\x03 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\buploadId\x12+\n" +
+	"\vpart_number\x18\x04 \x01(\x05B\n" +
+	"\xbaH\a\x1a\x05\x18\x90N(\x01R\n" +
+	"partNumber\x12 \n" +
+	"\x04data\x18\x05 \x01(\fB\f\xbaH\tz\a\x10\x01\x18\x80\x80\x80\bR\x04data\"#\n" +
+	"!UploadTemplateContextPartResponse\"\xab\x01\n" +
+	"$CompleteTemplateContextUploadRequest\x12.\n" +
+	"\fworkspace_id\x18\x01 \x01(\tB\v\xbaH\b\xd8\x01\x01r\x03\xb0\x01\x01R\vworkspaceId\x12-\n" +
+	"\x06sha256\x18\x02 \x01(\tB\x15\xbaH\x12r\x102\x0e^[0-9a-f]{64}$R\x06sha256\x12$\n" +
+	"\tupload_id\x18\x03 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\buploadId\"k\n" +
+	"%CompleteTemplateContextUploadResponse\x12B\n" +
+	"\acontext\x18\x01 \x01(\v2(.tenki.sandbox.v1.TemplateContextArchiveR\acontext*\xe2\x01\n" +
 	"\x12TemplateBuildState\x12$\n" +
 	" TEMPLATE_BUILD_STATE_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cTEMPLATE_BUILD_STATE_PENDING\x10\x01\x12!\n" +
@@ -5515,10 +6444,12 @@ const file_tenki_sandbox_v1_template_proto_rawDesc = "" +
 	"\x1fTEMPLATE_SORT_FIELD_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18TEMPLATE_SORT_FIELD_NAME\x10\x01\x12\"\n" +
 	"\x1eTEMPLATE_SORT_FIELD_CREATED_AT\x10\x02\x12\"\n" +
-	"\x1eTEMPLATE_SORT_FIELD_UPDATED_AT\x10\x03*o\n" +
+	"\x1eTEMPLATE_SORT_FIELD_UPDATED_AT\x10\x03*\xe0\x01\n" +
 	"\x13TemplateWarningCode\x12%\n" +
 	"!TEMPLATE_WARNING_CODE_UNSPECIFIED\x10\x00\x121\n" +
-	"-TEMPLATE_WARNING_CODE_SPEC_VERSION_DEPRECATED\x10\x01B\xc6\x01\n" +
+	"-TEMPLATE_WARNING_CODE_SPEC_VERSION_DEPRECATED\x10\x01\x128\n" +
+	"4TEMPLATE_WARNING_CODE_DOCKERFILE_INSTRUCTION_IGNORED\x10\x02\x125\n" +
+	"1TEMPLATE_WARNING_CODE_DOCKERFILE_BUILD_ARG_UNUSED\x10\x03B\xc6\x01\n" +
 	"\x14com.tenki.sandbox.v1B\rTemplateProtoP\x01Z=go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1;sandboxv1\xa2\x02\x03TSX\xaa\x02\x10Tenki.Sandbox.V1\xca\x02\x10Tenki\\Sandbox\\V1\xe2\x02\x1cTenki\\Sandbox\\V1\\GPBMetadata\xea\x02\x12Tenki::Sandbox::V1b\x06proto3"
 
 var (
@@ -5534,191 +6465,218 @@ func file_tenki_sandbox_v1_template_proto_rawDescGZIP() []byte {
 }
 
 var file_tenki_sandbox_v1_template_proto_enumTypes = make([]protoimpl.EnumInfo, 13)
-var file_tenki_sandbox_v1_template_proto_msgTypes = make([]protoimpl.MessageInfo, 68)
+var file_tenki_sandbox_v1_template_proto_msgTypes = make([]protoimpl.MessageInfo, 82)
 var file_tenki_sandbox_v1_template_proto_goTypes = []any{
-	(TemplateBuildState)(0),                  // 0: tenki.sandbox.v1.TemplateBuildState
-	(TemplateVisibility)(0),                  // 1: tenki.sandbox.v1.TemplateVisibility
-	(TemplateDefinitionMode)(0),              // 2: tenki.sandbox.v1.TemplateDefinitionMode
-	(TemplateCheckoutMode)(0),                // 3: tenki.sandbox.v1.TemplateCheckoutMode
-	(TemplateRuntimeRunAt)(0),                // 4: tenki.sandbox.v1.TemplateRuntimeRunAt
-	(TemplateRestartPolicy)(0),               // 5: tenki.sandbox.v1.TemplateRestartPolicy
-	(TemplateSnapshotMode)(0),                // 6: tenki.sandbox.v1.TemplateSnapshotMode
-	(TemplateRuntimeState)(0),                // 7: tenki.sandbox.v1.TemplateRuntimeState
-	(TemplateBuildLogStream)(0),              // 8: tenki.sandbox.v1.TemplateBuildLogStream
-	(TemplateBuildProgressState)(0),          // 9: tenki.sandbox.v1.TemplateBuildProgressState
-	(TemplateListState)(0),                   // 10: tenki.sandbox.v1.TemplateListState
-	(TemplateSortField)(0),                   // 11: tenki.sandbox.v1.TemplateSortField
-	(TemplateWarningCode)(0),                 // 12: tenki.sandbox.v1.TemplateWarningCode
-	(*TemplateResources)(nil),                // 13: tenki.sandbox.v1.TemplateResources
-	(*TemplateBuildSpec)(nil),                // 14: tenki.sandbox.v1.TemplateBuildSpec
-	(*TemplateBase)(nil),                     // 15: tenki.sandbox.v1.TemplateBase
-	(*TemplateContext)(nil),                  // 16: tenki.sandbox.v1.TemplateContext
-	(*TemplateContextSource)(nil),            // 17: tenki.sandbox.v1.TemplateContextSource
-	(*TemplateGitContext)(nil),               // 18: tenki.sandbox.v1.TemplateGitContext
-	(*TemplateCheckout)(nil),                 // 19: tenki.sandbox.v1.TemplateCheckout
-	(*TemplateBuildConfig)(nil),              // 20: tenki.sandbox.v1.TemplateBuildConfig
-	(*TemplateStep)(nil),                     // 21: tenki.sandbox.v1.TemplateStep
-	(*TemplateRunStep)(nil),                  // 22: tenki.sandbox.v1.TemplateRunStep
-	(*TemplateCopyStep)(nil),                 // 23: tenki.sandbox.v1.TemplateCopyStep
-	(*TemplateWriteFileStep)(nil),            // 24: tenki.sandbox.v1.TemplateWriteFileStep
-	(*TemplateMakeDirStep)(nil),              // 25: tenki.sandbox.v1.TemplateMakeDirStep
-	(*TemplateRemoveStep)(nil),               // 26: tenki.sandbox.v1.TemplateRemoveStep
-	(*TemplateRenameStep)(nil),               // 27: tenki.sandbox.v1.TemplateRenameStep
-	(*TemplateSymlinkStep)(nil),              // 28: tenki.sandbox.v1.TemplateSymlinkStep
-	(*TemplatePackageStep)(nil),              // 29: tenki.sandbox.v1.TemplatePackageStep
-	(*TemplateRuntime)(nil),                  // 30: tenki.sandbox.v1.TemplateRuntime
-	(*TemplateStartRuntime)(nil),             // 31: tenki.sandbox.v1.TemplateStartRuntime
-	(*TemplateProcessComposeRuntime)(nil),    // 32: tenki.sandbox.v1.TemplateProcessComposeRuntime
-	(*TemplateSnapshotWhen)(nil),             // 33: tenki.sandbox.v1.TemplateSnapshotWhen
-	(*TemplateSnapshotCheck)(nil),            // 34: tenki.sandbox.v1.TemplateSnapshotCheck
-	(*TemplateHTTPReadyCheck)(nil),           // 35: tenki.sandbox.v1.TemplateHTTPReadyCheck
-	(*TemplateExecReadyCheck)(nil),           // 36: tenki.sandbox.v1.TemplateExecReadyCheck
-	(*TemplateBuild)(nil),                    // 37: tenki.sandbox.v1.TemplateBuild
-	(*TemplateBuildStepReference)(nil),       // 38: tenki.sandbox.v1.TemplateBuildStepReference
-	(*TemplateBuildLogEvent)(nil),            // 39: tenki.sandbox.v1.TemplateBuildLogEvent
-	(*TemplateBuildProgressEvent)(nil),       // 40: tenki.sandbox.v1.TemplateBuildProgressEvent
-	(*TemplateBuildEvent)(nil),               // 41: tenki.sandbox.v1.TemplateBuildEvent
-	(*TemplateBuildProvenance)(nil),          // 42: tenki.sandbox.v1.TemplateBuildProvenance
-	(*TemplateBuildFailure)(nil),             // 43: tenki.sandbox.v1.TemplateBuildFailure
-	(*Template)(nil),                         // 44: tenki.sandbox.v1.Template
-	(*TemplateBuildStorage)(nil),             // 45: tenki.sandbox.v1.TemplateBuildStorage
-	(*CreateTemplateRequest)(nil),            // 46: tenki.sandbox.v1.CreateTemplateRequest
-	(*CreateTemplateResponse)(nil),           // 47: tenki.sandbox.v1.CreateTemplateResponse
-	(*GetTemplateRequest)(nil),               // 48: tenki.sandbox.v1.GetTemplateRequest
-	(*GetTemplateResponse)(nil),              // 49: tenki.sandbox.v1.GetTemplateResponse
-	(*ListTemplatesRequest)(nil),             // 50: tenki.sandbox.v1.ListTemplatesRequest
-	(*ListTemplatesResponse)(nil),            // 51: tenki.sandbox.v1.ListTemplatesResponse
-	(*TemplateListStateCount)(nil),           // 52: tenki.sandbox.v1.TemplateListStateCount
-	(*TemplateListFacets)(nil),               // 53: tenki.sandbox.v1.TemplateListFacets
-	(*UpdateTemplateRequest)(nil),            // 54: tenki.sandbox.v1.UpdateTemplateRequest
-	(*UpdateTemplateResponse)(nil),           // 55: tenki.sandbox.v1.UpdateTemplateResponse
-	(*DeleteTemplateRequest)(nil),            // 56: tenki.sandbox.v1.DeleteTemplateRequest
-	(*DeleteTemplateResponse)(nil),           // 57: tenki.sandbox.v1.DeleteTemplateResponse
-	(*BuildTemplateRequest)(nil),             // 58: tenki.sandbox.v1.BuildTemplateRequest
-	(*BuildTemplateResponse)(nil),            // 59: tenki.sandbox.v1.BuildTemplateResponse
-	(*TemplateWarning)(nil),                  // 60: tenki.sandbox.v1.TemplateWarning
-	(*CancelTemplateBuildRequest)(nil),       // 61: tenki.sandbox.v1.CancelTemplateBuildRequest
-	(*CancelTemplateBuildResponse)(nil),      // 62: tenki.sandbox.v1.CancelTemplateBuildResponse
-	(*GetTemplateBuildRequest)(nil),          // 63: tenki.sandbox.v1.GetTemplateBuildRequest
-	(*GetTemplateBuildResponse)(nil),         // 64: tenki.sandbox.v1.GetTemplateBuildResponse
-	(*ListActiveTemplateBuildsRequest)(nil),  // 65: tenki.sandbox.v1.ListActiveTemplateBuildsRequest
-	(*ListActiveTemplateBuildsResponse)(nil), // 66: tenki.sandbox.v1.ListActiveTemplateBuildsResponse
-	(*TemplateBuildEntry)(nil),               // 67: tenki.sandbox.v1.TemplateBuildEntry
-	(*ListTemplateBuildsRequest)(nil),        // 68: tenki.sandbox.v1.ListTemplateBuildsRequest
-	(*ListTemplateBuildsResponse)(nil),       // 69: tenki.sandbox.v1.ListTemplateBuildsResponse
-	(*DeleteTemplateBuildRequest)(nil),       // 70: tenki.sandbox.v1.DeleteTemplateBuildRequest
-	(*DeleteTemplateBuildResponse)(nil),      // 71: tenki.sandbox.v1.DeleteTemplateBuildResponse
-	nil,                                      // 72: tenki.sandbox.v1.TemplateBuildConfig.EnvEntry
-	nil,                                      // 73: tenki.sandbox.v1.TemplateRuntime.EnvEntry
-	nil,                                      // 74: tenki.sandbox.v1.TemplateRuntime.SecretEnvEntry
-	nil,                                      // 75: tenki.sandbox.v1.TemplateRuntime.VariableEnvEntry
-	nil,                                      // 76: tenki.sandbox.v1.Template.EnvVarsEntry
-	nil,                                      // 77: tenki.sandbox.v1.CreateTemplateRequest.EnvVarsEntry
-	nil,                                      // 78: tenki.sandbox.v1.UpdateTemplateRequest.EnvVarsEntry
-	nil,                                      // 79: tenki.sandbox.v1.BuildTemplateRequest.BuildSecretsEntry
-	nil,                                      // 80: tenki.sandbox.v1.BuildTemplateRequest.BuildEnvEntry
-	(*RuntimeSecretFile)(nil),                // 81: tenki.sandbox.v1.RuntimeSecretFile
-	(*timestamppb.Timestamp)(nil),            // 82: google.protobuf.Timestamp
-	(*RegistryImage)(nil),                    // 83: tenki.sandbox.v1.RegistryImage
+	(TemplateBuildState)(0),                       // 0: tenki.sandbox.v1.TemplateBuildState
+	(TemplateVisibility)(0),                       // 1: tenki.sandbox.v1.TemplateVisibility
+	(TemplateDefinitionMode)(0),                   // 2: tenki.sandbox.v1.TemplateDefinitionMode
+	(TemplateCheckoutMode)(0),                     // 3: tenki.sandbox.v1.TemplateCheckoutMode
+	(TemplateRuntimeRunAt)(0),                     // 4: tenki.sandbox.v1.TemplateRuntimeRunAt
+	(TemplateRestartPolicy)(0),                    // 5: tenki.sandbox.v1.TemplateRestartPolicy
+	(TemplateSnapshotMode)(0),                     // 6: tenki.sandbox.v1.TemplateSnapshotMode
+	(TemplateRuntimeState)(0),                     // 7: tenki.sandbox.v1.TemplateRuntimeState
+	(TemplateBuildLogStream)(0),                   // 8: tenki.sandbox.v1.TemplateBuildLogStream
+	(TemplateBuildProgressState)(0),               // 9: tenki.sandbox.v1.TemplateBuildProgressState
+	(TemplateListState)(0),                        // 10: tenki.sandbox.v1.TemplateListState
+	(TemplateSortField)(0),                        // 11: tenki.sandbox.v1.TemplateSortField
+	(TemplateWarningCode)(0),                      // 12: tenki.sandbox.v1.TemplateWarningCode
+	(*TemplateResources)(nil),                     // 13: tenki.sandbox.v1.TemplateResources
+	(*TemplateBuildSpec)(nil),                     // 14: tenki.sandbox.v1.TemplateBuildSpec
+	(*TemplateDockerfile)(nil),                    // 15: tenki.sandbox.v1.TemplateDockerfile
+	(*TemplateBase)(nil),                          // 16: tenki.sandbox.v1.TemplateBase
+	(*TemplateContainerImage)(nil),                // 17: tenki.sandbox.v1.TemplateContainerImage
+	(*TemplateContext)(nil),                       // 18: tenki.sandbox.v1.TemplateContext
+	(*TemplateContextSource)(nil),                 // 19: tenki.sandbox.v1.TemplateContextSource
+	(*TemplateUploadedContext)(nil),               // 20: tenki.sandbox.v1.TemplateUploadedContext
+	(*TemplateGitContext)(nil),                    // 21: tenki.sandbox.v1.TemplateGitContext
+	(*TemplateCheckout)(nil),                      // 22: tenki.sandbox.v1.TemplateCheckout
+	(*TemplateBuildConfig)(nil),                   // 23: tenki.sandbox.v1.TemplateBuildConfig
+	(*TemplateStep)(nil),                          // 24: tenki.sandbox.v1.TemplateStep
+	(*TemplateRunStep)(nil),                       // 25: tenki.sandbox.v1.TemplateRunStep
+	(*TemplateCopyStep)(nil),                      // 26: tenki.sandbox.v1.TemplateCopyStep
+	(*TemplateWriteFileStep)(nil),                 // 27: tenki.sandbox.v1.TemplateWriteFileStep
+	(*TemplateMakeDirStep)(nil),                   // 28: tenki.sandbox.v1.TemplateMakeDirStep
+	(*TemplateRemoveStep)(nil),                    // 29: tenki.sandbox.v1.TemplateRemoveStep
+	(*TemplateRenameStep)(nil),                    // 30: tenki.sandbox.v1.TemplateRenameStep
+	(*TemplateSymlinkStep)(nil),                   // 31: tenki.sandbox.v1.TemplateSymlinkStep
+	(*TemplatePackageStep)(nil),                   // 32: tenki.sandbox.v1.TemplatePackageStep
+	(*TemplateRuntime)(nil),                       // 33: tenki.sandbox.v1.TemplateRuntime
+	(*TemplateStartRuntime)(nil),                  // 34: tenki.sandbox.v1.TemplateStartRuntime
+	(*TemplateProcessComposeRuntime)(nil),         // 35: tenki.sandbox.v1.TemplateProcessComposeRuntime
+	(*TemplateSnapshotWhen)(nil),                  // 36: tenki.sandbox.v1.TemplateSnapshotWhen
+	(*TemplateSnapshotCheck)(nil),                 // 37: tenki.sandbox.v1.TemplateSnapshotCheck
+	(*TemplateHTTPReadyCheck)(nil),                // 38: tenki.sandbox.v1.TemplateHTTPReadyCheck
+	(*TemplateExecReadyCheck)(nil),                // 39: tenki.sandbox.v1.TemplateExecReadyCheck
+	(*TemplateBuild)(nil),                         // 40: tenki.sandbox.v1.TemplateBuild
+	(*TemplateBuildStepReference)(nil),            // 41: tenki.sandbox.v1.TemplateBuildStepReference
+	(*TemplateBuildLogEvent)(nil),                 // 42: tenki.sandbox.v1.TemplateBuildLogEvent
+	(*TemplateBuildProgressEvent)(nil),            // 43: tenki.sandbox.v1.TemplateBuildProgressEvent
+	(*TemplateBuildEvent)(nil),                    // 44: tenki.sandbox.v1.TemplateBuildEvent
+	(*TemplateBuildProvenance)(nil),               // 45: tenki.sandbox.v1.TemplateBuildProvenance
+	(*TemplateBuildFailure)(nil),                  // 46: tenki.sandbox.v1.TemplateBuildFailure
+	(*Template)(nil),                              // 47: tenki.sandbox.v1.Template
+	(*TemplateBuildStorage)(nil),                  // 48: tenki.sandbox.v1.TemplateBuildStorage
+	(*CreateTemplateRequest)(nil),                 // 49: tenki.sandbox.v1.CreateTemplateRequest
+	(*CreateTemplateResponse)(nil),                // 50: tenki.sandbox.v1.CreateTemplateResponse
+	(*GetTemplateRequest)(nil),                    // 51: tenki.sandbox.v1.GetTemplateRequest
+	(*GetTemplateResponse)(nil),                   // 52: tenki.sandbox.v1.GetTemplateResponse
+	(*ListTemplatesRequest)(nil),                  // 53: tenki.sandbox.v1.ListTemplatesRequest
+	(*ListTemplatesResponse)(nil),                 // 54: tenki.sandbox.v1.ListTemplatesResponse
+	(*TemplateListStateCount)(nil),                // 55: tenki.sandbox.v1.TemplateListStateCount
+	(*TemplateListFacets)(nil),                    // 56: tenki.sandbox.v1.TemplateListFacets
+	(*UpdateTemplateRequest)(nil),                 // 57: tenki.sandbox.v1.UpdateTemplateRequest
+	(*UpdateTemplateResponse)(nil),                // 58: tenki.sandbox.v1.UpdateTemplateResponse
+	(*DeleteTemplateRequest)(nil),                 // 59: tenki.sandbox.v1.DeleteTemplateRequest
+	(*DeleteTemplateResponse)(nil),                // 60: tenki.sandbox.v1.DeleteTemplateResponse
+	(*BuildTemplateRequest)(nil),                  // 61: tenki.sandbox.v1.BuildTemplateRequest
+	(*BuildTemplateResponse)(nil),                 // 62: tenki.sandbox.v1.BuildTemplateResponse
+	(*TemplateWarning)(nil),                       // 63: tenki.sandbox.v1.TemplateWarning
+	(*CancelTemplateBuildRequest)(nil),            // 64: tenki.sandbox.v1.CancelTemplateBuildRequest
+	(*CancelTemplateBuildResponse)(nil),           // 65: tenki.sandbox.v1.CancelTemplateBuildResponse
+	(*GetTemplateBuildRequest)(nil),               // 66: tenki.sandbox.v1.GetTemplateBuildRequest
+	(*GetTemplateBuildResponse)(nil),              // 67: tenki.sandbox.v1.GetTemplateBuildResponse
+	(*ListActiveTemplateBuildsRequest)(nil),       // 68: tenki.sandbox.v1.ListActiveTemplateBuildsRequest
+	(*ListActiveTemplateBuildsResponse)(nil),      // 69: tenki.sandbox.v1.ListActiveTemplateBuildsResponse
+	(*TemplateBuildEntry)(nil),                    // 70: tenki.sandbox.v1.TemplateBuildEntry
+	(*ListTemplateBuildsRequest)(nil),             // 71: tenki.sandbox.v1.ListTemplateBuildsRequest
+	(*ListTemplateBuildsResponse)(nil),            // 72: tenki.sandbox.v1.ListTemplateBuildsResponse
+	(*DeleteTemplateBuildRequest)(nil),            // 73: tenki.sandbox.v1.DeleteTemplateBuildRequest
+	(*DeleteTemplateBuildResponse)(nil),           // 74: tenki.sandbox.v1.DeleteTemplateBuildResponse
+	(*TemplateContextArchive)(nil),                // 75: tenki.sandbox.v1.TemplateContextArchive
+	(*GetTemplateContextRequest)(nil),             // 76: tenki.sandbox.v1.GetTemplateContextRequest
+	(*GetTemplateContextResponse)(nil),            // 77: tenki.sandbox.v1.GetTemplateContextResponse
+	(*BeginTemplateContextUploadRequest)(nil),     // 78: tenki.sandbox.v1.BeginTemplateContextUploadRequest
+	(*BeginTemplateContextUploadResponse)(nil),    // 79: tenki.sandbox.v1.BeginTemplateContextUploadResponse
+	(*UploadTemplateContextPartRequest)(nil),      // 80: tenki.sandbox.v1.UploadTemplateContextPartRequest
+	(*UploadTemplateContextPartResponse)(nil),     // 81: tenki.sandbox.v1.UploadTemplateContextPartResponse
+	(*CompleteTemplateContextUploadRequest)(nil),  // 82: tenki.sandbox.v1.CompleteTemplateContextUploadRequest
+	(*CompleteTemplateContextUploadResponse)(nil), // 83: tenki.sandbox.v1.CompleteTemplateContextUploadResponse
+	nil,                           // 84: tenki.sandbox.v1.TemplateDockerfile.BuildArgsEntry
+	nil,                           // 85: tenki.sandbox.v1.TemplateContainerImage.EnvEntry
+	nil,                           // 86: tenki.sandbox.v1.TemplateBuildConfig.EnvEntry
+	nil,                           // 87: tenki.sandbox.v1.TemplateRuntime.EnvEntry
+	nil,                           // 88: tenki.sandbox.v1.TemplateRuntime.SecretEnvEntry
+	nil,                           // 89: tenki.sandbox.v1.TemplateRuntime.VariableEnvEntry
+	nil,                           // 90: tenki.sandbox.v1.Template.EnvVarsEntry
+	nil,                           // 91: tenki.sandbox.v1.CreateTemplateRequest.EnvVarsEntry
+	nil,                           // 92: tenki.sandbox.v1.UpdateTemplateRequest.EnvVarsEntry
+	nil,                           // 93: tenki.sandbox.v1.BuildTemplateRequest.BuildSecretsEntry
+	nil,                           // 94: tenki.sandbox.v1.BuildTemplateRequest.BuildEnvEntry
+	(*RuntimeSecretFile)(nil),     // 95: tenki.sandbox.v1.RuntimeSecretFile
+	(*timestamppb.Timestamp)(nil), // 96: google.protobuf.Timestamp
+	(*RegistryImage)(nil),         // 97: tenki.sandbox.v1.RegistryImage
+	(*durationpb.Duration)(nil),   // 98: google.protobuf.Duration
 }
 var file_tenki_sandbox_v1_template_proto_depIdxs = []int32{
-	15, // 0: tenki.sandbox.v1.TemplateBuildSpec.base:type_name -> tenki.sandbox.v1.TemplateBase
-	16, // 1: tenki.sandbox.v1.TemplateBuildSpec.context:type_name -> tenki.sandbox.v1.TemplateContext
-	20, // 2: tenki.sandbox.v1.TemplateBuildSpec.build:type_name -> tenki.sandbox.v1.TemplateBuildConfig
-	21, // 3: tenki.sandbox.v1.TemplateBuildSpec.steps:type_name -> tenki.sandbox.v1.TemplateStep
-	30, // 4: tenki.sandbox.v1.TemplateBuildSpec.runtime:type_name -> tenki.sandbox.v1.TemplateRuntime
-	13, // 5: tenki.sandbox.v1.TemplateBuildSpec.resources:type_name -> tenki.sandbox.v1.TemplateResources
-	17, // 6: tenki.sandbox.v1.TemplateContext.source:type_name -> tenki.sandbox.v1.TemplateContextSource
-	19, // 7: tenki.sandbox.v1.TemplateContext.checkout:type_name -> tenki.sandbox.v1.TemplateCheckout
-	18, // 8: tenki.sandbox.v1.TemplateContextSource.git:type_name -> tenki.sandbox.v1.TemplateGitContext
-	3,  // 9: tenki.sandbox.v1.TemplateCheckout.mode:type_name -> tenki.sandbox.v1.TemplateCheckoutMode
-	72, // 10: tenki.sandbox.v1.TemplateBuildConfig.env:type_name -> tenki.sandbox.v1.TemplateBuildConfig.EnvEntry
-	22, // 11: tenki.sandbox.v1.TemplateStep.run:type_name -> tenki.sandbox.v1.TemplateRunStep
-	23, // 12: tenki.sandbox.v1.TemplateStep.copy:type_name -> tenki.sandbox.v1.TemplateCopyStep
-	24, // 13: tenki.sandbox.v1.TemplateStep.write_file:type_name -> tenki.sandbox.v1.TemplateWriteFileStep
-	25, // 14: tenki.sandbox.v1.TemplateStep.mkdir:type_name -> tenki.sandbox.v1.TemplateMakeDirStep
-	26, // 15: tenki.sandbox.v1.TemplateStep.remove:type_name -> tenki.sandbox.v1.TemplateRemoveStep
-	27, // 16: tenki.sandbox.v1.TemplateStep.rename:type_name -> tenki.sandbox.v1.TemplateRenameStep
-	28, // 17: tenki.sandbox.v1.TemplateStep.symlink:type_name -> tenki.sandbox.v1.TemplateSymlinkStep
-	29, // 18: tenki.sandbox.v1.TemplateStep.apt:type_name -> tenki.sandbox.v1.TemplatePackageStep
-	29, // 19: tenki.sandbox.v1.TemplateStep.pip:type_name -> tenki.sandbox.v1.TemplatePackageStep
-	29, // 20: tenki.sandbox.v1.TemplateStep.npm:type_name -> tenki.sandbox.v1.TemplatePackageStep
-	29, // 21: tenki.sandbox.v1.TemplateStep.bun:type_name -> tenki.sandbox.v1.TemplatePackageStep
-	73, // 22: tenki.sandbox.v1.TemplateRuntime.env:type_name -> tenki.sandbox.v1.TemplateRuntime.EnvEntry
-	4,  // 23: tenki.sandbox.v1.TemplateRuntime.run_at:type_name -> tenki.sandbox.v1.TemplateRuntimeRunAt
-	31, // 24: tenki.sandbox.v1.TemplateRuntime.start:type_name -> tenki.sandbox.v1.TemplateStartRuntime
-	32, // 25: tenki.sandbox.v1.TemplateRuntime.process_compose:type_name -> tenki.sandbox.v1.TemplateProcessComposeRuntime
-	5,  // 26: tenki.sandbox.v1.TemplateRuntime.restart_policy:type_name -> tenki.sandbox.v1.TemplateRestartPolicy
-	6,  // 27: tenki.sandbox.v1.TemplateRuntime.snapshot_mode:type_name -> tenki.sandbox.v1.TemplateSnapshotMode
-	33, // 28: tenki.sandbox.v1.TemplateRuntime.ready_when:type_name -> tenki.sandbox.v1.TemplateSnapshotWhen
-	74, // 29: tenki.sandbox.v1.TemplateRuntime.secret_env:type_name -> tenki.sandbox.v1.TemplateRuntime.SecretEnvEntry
-	81, // 30: tenki.sandbox.v1.TemplateRuntime.secret_files:type_name -> tenki.sandbox.v1.RuntimeSecretFile
-	75, // 31: tenki.sandbox.v1.TemplateRuntime.variable_env:type_name -> tenki.sandbox.v1.TemplateRuntime.VariableEnvEntry
-	34, // 32: tenki.sandbox.v1.TemplateSnapshotWhen.checks:type_name -> tenki.sandbox.v1.TemplateSnapshotCheck
-	35, // 33: tenki.sandbox.v1.TemplateSnapshotCheck.http:type_name -> tenki.sandbox.v1.TemplateHTTPReadyCheck
-	36, // 34: tenki.sandbox.v1.TemplateSnapshotCheck.exec:type_name -> tenki.sandbox.v1.TemplateExecReadyCheck
-	0,  // 35: tenki.sandbox.v1.TemplateBuild.state:type_name -> tenki.sandbox.v1.TemplateBuildState
-	82, // 36: tenki.sandbox.v1.TemplateBuild.started_at:type_name -> google.protobuf.Timestamp
-	82, // 37: tenki.sandbox.v1.TemplateBuild.completed_at:type_name -> google.protobuf.Timestamp
-	14, // 38: tenki.sandbox.v1.TemplateBuild.builder_spec:type_name -> tenki.sandbox.v1.TemplateBuildSpec
-	83, // 39: tenki.sandbox.v1.TemplateBuild.image:type_name -> tenki.sandbox.v1.RegistryImage
-	41, // 40: tenki.sandbox.v1.TemplateBuild.events:type_name -> tenki.sandbox.v1.TemplateBuildEvent
-	42, // 41: tenki.sandbox.v1.TemplateBuild.provenance:type_name -> tenki.sandbox.v1.TemplateBuildProvenance
-	43, // 42: tenki.sandbox.v1.TemplateBuild.failure:type_name -> tenki.sandbox.v1.TemplateBuildFailure
-	82, // 43: tenki.sandbox.v1.TemplateBuildLogEvent.timestamp:type_name -> google.protobuf.Timestamp
-	38, // 44: tenki.sandbox.v1.TemplateBuildLogEvent.step:type_name -> tenki.sandbox.v1.TemplateBuildStepReference
-	8,  // 45: tenki.sandbox.v1.TemplateBuildLogEvent.stream:type_name -> tenki.sandbox.v1.TemplateBuildLogStream
-	82, // 46: tenki.sandbox.v1.TemplateBuildProgressEvent.timestamp:type_name -> google.protobuf.Timestamp
-	38, // 47: tenki.sandbox.v1.TemplateBuildProgressEvent.step:type_name -> tenki.sandbox.v1.TemplateBuildStepReference
-	9,  // 48: tenki.sandbox.v1.TemplateBuildProgressEvent.state:type_name -> tenki.sandbox.v1.TemplateBuildProgressState
-	39, // 49: tenki.sandbox.v1.TemplateBuildEvent.log:type_name -> tenki.sandbox.v1.TemplateBuildLogEvent
-	40, // 50: tenki.sandbox.v1.TemplateBuildEvent.progress:type_name -> tenki.sandbox.v1.TemplateBuildProgressEvent
-	38, // 51: tenki.sandbox.v1.TemplateBuildFailure.step:type_name -> tenki.sandbox.v1.TemplateBuildStepReference
-	76, // 52: tenki.sandbox.v1.Template.env_vars:type_name -> tenki.sandbox.v1.Template.EnvVarsEntry
-	13, // 53: tenki.sandbox.v1.Template.resources:type_name -> tenki.sandbox.v1.TemplateResources
-	37, // 54: tenki.sandbox.v1.Template.latest_build:type_name -> tenki.sandbox.v1.TemplateBuild
-	82, // 55: tenki.sandbox.v1.Template.created_at:type_name -> google.protobuf.Timestamp
-	82, // 56: tenki.sandbox.v1.Template.updated_at:type_name -> google.protobuf.Timestamp
-	1,  // 57: tenki.sandbox.v1.Template.visibility:type_name -> tenki.sandbox.v1.TemplateVisibility
-	14, // 58: tenki.sandbox.v1.Template.builder_spec:type_name -> tenki.sandbox.v1.TemplateBuildSpec
-	2,  // 59: tenki.sandbox.v1.Template.definition_mode:type_name -> tenki.sandbox.v1.TemplateDefinitionMode
-	45, // 60: tenki.sandbox.v1.Template.build_storage:type_name -> tenki.sandbox.v1.TemplateBuildStorage
-	77, // 61: tenki.sandbox.v1.CreateTemplateRequest.env_vars:type_name -> tenki.sandbox.v1.CreateTemplateRequest.EnvVarsEntry
-	13, // 62: tenki.sandbox.v1.CreateTemplateRequest.resources:type_name -> tenki.sandbox.v1.TemplateResources
-	14, // 63: tenki.sandbox.v1.CreateTemplateRequest.builder_spec:type_name -> tenki.sandbox.v1.TemplateBuildSpec
-	44, // 64: tenki.sandbox.v1.CreateTemplateResponse.template:type_name -> tenki.sandbox.v1.Template
-	60, // 65: tenki.sandbox.v1.CreateTemplateResponse.warnings:type_name -> tenki.sandbox.v1.TemplateWarning
-	44, // 66: tenki.sandbox.v1.GetTemplateResponse.template:type_name -> tenki.sandbox.v1.Template
-	10, // 67: tenki.sandbox.v1.ListTemplatesRequest.states:type_name -> tenki.sandbox.v1.TemplateListState
-	11, // 68: tenki.sandbox.v1.ListTemplatesRequest.sort_by:type_name -> tenki.sandbox.v1.TemplateSortField
-	44, // 69: tenki.sandbox.v1.ListTemplatesResponse.templates:type_name -> tenki.sandbox.v1.Template
-	53, // 70: tenki.sandbox.v1.ListTemplatesResponse.facets:type_name -> tenki.sandbox.v1.TemplateListFacets
-	10, // 71: tenki.sandbox.v1.TemplateListStateCount.state:type_name -> tenki.sandbox.v1.TemplateListState
-	52, // 72: tenki.sandbox.v1.TemplateListFacets.state_counts:type_name -> tenki.sandbox.v1.TemplateListStateCount
-	78, // 73: tenki.sandbox.v1.UpdateTemplateRequest.env_vars:type_name -> tenki.sandbox.v1.UpdateTemplateRequest.EnvVarsEntry
-	13, // 74: tenki.sandbox.v1.UpdateTemplateRequest.resources:type_name -> tenki.sandbox.v1.TemplateResources
-	14, // 75: tenki.sandbox.v1.UpdateTemplateRequest.builder_spec:type_name -> tenki.sandbox.v1.TemplateBuildSpec
-	44, // 76: tenki.sandbox.v1.UpdateTemplateResponse.template:type_name -> tenki.sandbox.v1.Template
-	60, // 77: tenki.sandbox.v1.UpdateTemplateResponse.warnings:type_name -> tenki.sandbox.v1.TemplateWarning
-	44, // 78: tenki.sandbox.v1.DeleteTemplateResponse.template:type_name -> tenki.sandbox.v1.Template
-	79, // 79: tenki.sandbox.v1.BuildTemplateRequest.build_secrets:type_name -> tenki.sandbox.v1.BuildTemplateRequest.BuildSecretsEntry
-	80, // 80: tenki.sandbox.v1.BuildTemplateRequest.build_env:type_name -> tenki.sandbox.v1.BuildTemplateRequest.BuildEnvEntry
-	37, // 81: tenki.sandbox.v1.BuildTemplateResponse.build:type_name -> tenki.sandbox.v1.TemplateBuild
-	60, // 82: tenki.sandbox.v1.BuildTemplateResponse.warnings:type_name -> tenki.sandbox.v1.TemplateWarning
-	12, // 83: tenki.sandbox.v1.TemplateWarning.code:type_name -> tenki.sandbox.v1.TemplateWarningCode
-	37, // 84: tenki.sandbox.v1.CancelTemplateBuildResponse.build:type_name -> tenki.sandbox.v1.TemplateBuild
-	37, // 85: tenki.sandbox.v1.GetTemplateBuildResponse.build:type_name -> tenki.sandbox.v1.TemplateBuild
-	37, // 86: tenki.sandbox.v1.ListActiveTemplateBuildsResponse.builds:type_name -> tenki.sandbox.v1.TemplateBuild
-	0,  // 87: tenki.sandbox.v1.TemplateBuildEntry.state:type_name -> tenki.sandbox.v1.TemplateBuildState
-	82, // 88: tenki.sandbox.v1.TemplateBuildEntry.started_at:type_name -> google.protobuf.Timestamp
-	82, // 89: tenki.sandbox.v1.TemplateBuildEntry.completed_at:type_name -> google.protobuf.Timestamp
-	67, // 90: tenki.sandbox.v1.ListTemplateBuildsResponse.builds:type_name -> tenki.sandbox.v1.TemplateBuildEntry
-	45, // 91: tenki.sandbox.v1.ListTemplateBuildsResponse.storage:type_name -> tenki.sandbox.v1.TemplateBuildStorage
-	92, // [92:92] is the sub-list for method output_type
-	92, // [92:92] is the sub-list for method input_type
-	92, // [92:92] is the sub-list for extension type_name
-	92, // [92:92] is the sub-list for extension extendee
-	0,  // [0:92] is the sub-list for field type_name
+	16,  // 0: tenki.sandbox.v1.TemplateBuildSpec.base:type_name -> tenki.sandbox.v1.TemplateBase
+	18,  // 1: tenki.sandbox.v1.TemplateBuildSpec.context:type_name -> tenki.sandbox.v1.TemplateContext
+	23,  // 2: tenki.sandbox.v1.TemplateBuildSpec.build:type_name -> tenki.sandbox.v1.TemplateBuildConfig
+	24,  // 3: tenki.sandbox.v1.TemplateBuildSpec.steps:type_name -> tenki.sandbox.v1.TemplateStep
+	33,  // 4: tenki.sandbox.v1.TemplateBuildSpec.runtime:type_name -> tenki.sandbox.v1.TemplateRuntime
+	13,  // 5: tenki.sandbox.v1.TemplateBuildSpec.resources:type_name -> tenki.sandbox.v1.TemplateResources
+	15,  // 6: tenki.sandbox.v1.TemplateBuildSpec.dockerfile:type_name -> tenki.sandbox.v1.TemplateDockerfile
+	84,  // 7: tenki.sandbox.v1.TemplateDockerfile.build_args:type_name -> tenki.sandbox.v1.TemplateDockerfile.BuildArgsEntry
+	17,  // 8: tenki.sandbox.v1.TemplateBase.container_image:type_name -> tenki.sandbox.v1.TemplateContainerImage
+	85,  // 9: tenki.sandbox.v1.TemplateContainerImage.env:type_name -> tenki.sandbox.v1.TemplateContainerImage.EnvEntry
+	19,  // 10: tenki.sandbox.v1.TemplateContext.source:type_name -> tenki.sandbox.v1.TemplateContextSource
+	22,  // 11: tenki.sandbox.v1.TemplateContext.checkout:type_name -> tenki.sandbox.v1.TemplateCheckout
+	21,  // 12: tenki.sandbox.v1.TemplateContextSource.git:type_name -> tenki.sandbox.v1.TemplateGitContext
+	20,  // 13: tenki.sandbox.v1.TemplateContextSource.upload:type_name -> tenki.sandbox.v1.TemplateUploadedContext
+	3,   // 14: tenki.sandbox.v1.TemplateCheckout.mode:type_name -> tenki.sandbox.v1.TemplateCheckoutMode
+	86,  // 15: tenki.sandbox.v1.TemplateBuildConfig.env:type_name -> tenki.sandbox.v1.TemplateBuildConfig.EnvEntry
+	25,  // 16: tenki.sandbox.v1.TemplateStep.run:type_name -> tenki.sandbox.v1.TemplateRunStep
+	26,  // 17: tenki.sandbox.v1.TemplateStep.copy:type_name -> tenki.sandbox.v1.TemplateCopyStep
+	27,  // 18: tenki.sandbox.v1.TemplateStep.write_file:type_name -> tenki.sandbox.v1.TemplateWriteFileStep
+	28,  // 19: tenki.sandbox.v1.TemplateStep.mkdir:type_name -> tenki.sandbox.v1.TemplateMakeDirStep
+	29,  // 20: tenki.sandbox.v1.TemplateStep.remove:type_name -> tenki.sandbox.v1.TemplateRemoveStep
+	30,  // 21: tenki.sandbox.v1.TemplateStep.rename:type_name -> tenki.sandbox.v1.TemplateRenameStep
+	31,  // 22: tenki.sandbox.v1.TemplateStep.symlink:type_name -> tenki.sandbox.v1.TemplateSymlinkStep
+	32,  // 23: tenki.sandbox.v1.TemplateStep.apt:type_name -> tenki.sandbox.v1.TemplatePackageStep
+	32,  // 24: tenki.sandbox.v1.TemplateStep.pip:type_name -> tenki.sandbox.v1.TemplatePackageStep
+	32,  // 25: tenki.sandbox.v1.TemplateStep.npm:type_name -> tenki.sandbox.v1.TemplatePackageStep
+	32,  // 26: tenki.sandbox.v1.TemplateStep.bun:type_name -> tenki.sandbox.v1.TemplatePackageStep
+	87,  // 27: tenki.sandbox.v1.TemplateRuntime.env:type_name -> tenki.sandbox.v1.TemplateRuntime.EnvEntry
+	4,   // 28: tenki.sandbox.v1.TemplateRuntime.run_at:type_name -> tenki.sandbox.v1.TemplateRuntimeRunAt
+	34,  // 29: tenki.sandbox.v1.TemplateRuntime.start:type_name -> tenki.sandbox.v1.TemplateStartRuntime
+	35,  // 30: tenki.sandbox.v1.TemplateRuntime.process_compose:type_name -> tenki.sandbox.v1.TemplateProcessComposeRuntime
+	5,   // 31: tenki.sandbox.v1.TemplateRuntime.restart_policy:type_name -> tenki.sandbox.v1.TemplateRestartPolicy
+	6,   // 32: tenki.sandbox.v1.TemplateRuntime.snapshot_mode:type_name -> tenki.sandbox.v1.TemplateSnapshotMode
+	36,  // 33: tenki.sandbox.v1.TemplateRuntime.ready_when:type_name -> tenki.sandbox.v1.TemplateSnapshotWhen
+	88,  // 34: tenki.sandbox.v1.TemplateRuntime.secret_env:type_name -> tenki.sandbox.v1.TemplateRuntime.SecretEnvEntry
+	95,  // 35: tenki.sandbox.v1.TemplateRuntime.secret_files:type_name -> tenki.sandbox.v1.RuntimeSecretFile
+	89,  // 36: tenki.sandbox.v1.TemplateRuntime.variable_env:type_name -> tenki.sandbox.v1.TemplateRuntime.VariableEnvEntry
+	37,  // 37: tenki.sandbox.v1.TemplateSnapshotWhen.checks:type_name -> tenki.sandbox.v1.TemplateSnapshotCheck
+	38,  // 38: tenki.sandbox.v1.TemplateSnapshotCheck.http:type_name -> tenki.sandbox.v1.TemplateHTTPReadyCheck
+	39,  // 39: tenki.sandbox.v1.TemplateSnapshotCheck.exec:type_name -> tenki.sandbox.v1.TemplateExecReadyCheck
+	0,   // 40: tenki.sandbox.v1.TemplateBuild.state:type_name -> tenki.sandbox.v1.TemplateBuildState
+	96,  // 41: tenki.sandbox.v1.TemplateBuild.started_at:type_name -> google.protobuf.Timestamp
+	96,  // 42: tenki.sandbox.v1.TemplateBuild.completed_at:type_name -> google.protobuf.Timestamp
+	14,  // 43: tenki.sandbox.v1.TemplateBuild.builder_spec:type_name -> tenki.sandbox.v1.TemplateBuildSpec
+	97,  // 44: tenki.sandbox.v1.TemplateBuild.image:type_name -> tenki.sandbox.v1.RegistryImage
+	44,  // 45: tenki.sandbox.v1.TemplateBuild.events:type_name -> tenki.sandbox.v1.TemplateBuildEvent
+	45,  // 46: tenki.sandbox.v1.TemplateBuild.provenance:type_name -> tenki.sandbox.v1.TemplateBuildProvenance
+	46,  // 47: tenki.sandbox.v1.TemplateBuild.failure:type_name -> tenki.sandbox.v1.TemplateBuildFailure
+	96,  // 48: tenki.sandbox.v1.TemplateBuildLogEvent.timestamp:type_name -> google.protobuf.Timestamp
+	41,  // 49: tenki.sandbox.v1.TemplateBuildLogEvent.step:type_name -> tenki.sandbox.v1.TemplateBuildStepReference
+	8,   // 50: tenki.sandbox.v1.TemplateBuildLogEvent.stream:type_name -> tenki.sandbox.v1.TemplateBuildLogStream
+	96,  // 51: tenki.sandbox.v1.TemplateBuildProgressEvent.timestamp:type_name -> google.protobuf.Timestamp
+	41,  // 52: tenki.sandbox.v1.TemplateBuildProgressEvent.step:type_name -> tenki.sandbox.v1.TemplateBuildStepReference
+	9,   // 53: tenki.sandbox.v1.TemplateBuildProgressEvent.state:type_name -> tenki.sandbox.v1.TemplateBuildProgressState
+	98,  // 54: tenki.sandbox.v1.TemplateBuildProgressEvent.duration:type_name -> google.protobuf.Duration
+	42,  // 55: tenki.sandbox.v1.TemplateBuildEvent.log:type_name -> tenki.sandbox.v1.TemplateBuildLogEvent
+	43,  // 56: tenki.sandbox.v1.TemplateBuildEvent.progress:type_name -> tenki.sandbox.v1.TemplateBuildProgressEvent
+	41,  // 57: tenki.sandbox.v1.TemplateBuildFailure.step:type_name -> tenki.sandbox.v1.TemplateBuildStepReference
+	90,  // 58: tenki.sandbox.v1.Template.env_vars:type_name -> tenki.sandbox.v1.Template.EnvVarsEntry
+	13,  // 59: tenki.sandbox.v1.Template.resources:type_name -> tenki.sandbox.v1.TemplateResources
+	40,  // 60: tenki.sandbox.v1.Template.latest_build:type_name -> tenki.sandbox.v1.TemplateBuild
+	96,  // 61: tenki.sandbox.v1.Template.created_at:type_name -> google.protobuf.Timestamp
+	96,  // 62: tenki.sandbox.v1.Template.updated_at:type_name -> google.protobuf.Timestamp
+	1,   // 63: tenki.sandbox.v1.Template.visibility:type_name -> tenki.sandbox.v1.TemplateVisibility
+	14,  // 64: tenki.sandbox.v1.Template.builder_spec:type_name -> tenki.sandbox.v1.TemplateBuildSpec
+	2,   // 65: tenki.sandbox.v1.Template.definition_mode:type_name -> tenki.sandbox.v1.TemplateDefinitionMode
+	48,  // 66: tenki.sandbox.v1.Template.build_storage:type_name -> tenki.sandbox.v1.TemplateBuildStorage
+	91,  // 67: tenki.sandbox.v1.CreateTemplateRequest.env_vars:type_name -> tenki.sandbox.v1.CreateTemplateRequest.EnvVarsEntry
+	13,  // 68: tenki.sandbox.v1.CreateTemplateRequest.resources:type_name -> tenki.sandbox.v1.TemplateResources
+	14,  // 69: tenki.sandbox.v1.CreateTemplateRequest.builder_spec:type_name -> tenki.sandbox.v1.TemplateBuildSpec
+	47,  // 70: tenki.sandbox.v1.CreateTemplateResponse.template:type_name -> tenki.sandbox.v1.Template
+	63,  // 71: tenki.sandbox.v1.CreateTemplateResponse.warnings:type_name -> tenki.sandbox.v1.TemplateWarning
+	47,  // 72: tenki.sandbox.v1.GetTemplateResponse.template:type_name -> tenki.sandbox.v1.Template
+	10,  // 73: tenki.sandbox.v1.ListTemplatesRequest.states:type_name -> tenki.sandbox.v1.TemplateListState
+	11,  // 74: tenki.sandbox.v1.ListTemplatesRequest.sort_by:type_name -> tenki.sandbox.v1.TemplateSortField
+	47,  // 75: tenki.sandbox.v1.ListTemplatesResponse.templates:type_name -> tenki.sandbox.v1.Template
+	56,  // 76: tenki.sandbox.v1.ListTemplatesResponse.facets:type_name -> tenki.sandbox.v1.TemplateListFacets
+	10,  // 77: tenki.sandbox.v1.TemplateListStateCount.state:type_name -> tenki.sandbox.v1.TemplateListState
+	55,  // 78: tenki.sandbox.v1.TemplateListFacets.state_counts:type_name -> tenki.sandbox.v1.TemplateListStateCount
+	92,  // 79: tenki.sandbox.v1.UpdateTemplateRequest.env_vars:type_name -> tenki.sandbox.v1.UpdateTemplateRequest.EnvVarsEntry
+	13,  // 80: tenki.sandbox.v1.UpdateTemplateRequest.resources:type_name -> tenki.sandbox.v1.TemplateResources
+	14,  // 81: tenki.sandbox.v1.UpdateTemplateRequest.builder_spec:type_name -> tenki.sandbox.v1.TemplateBuildSpec
+	47,  // 82: tenki.sandbox.v1.UpdateTemplateResponse.template:type_name -> tenki.sandbox.v1.Template
+	63,  // 83: tenki.sandbox.v1.UpdateTemplateResponse.warnings:type_name -> tenki.sandbox.v1.TemplateWarning
+	47,  // 84: tenki.sandbox.v1.DeleteTemplateResponse.template:type_name -> tenki.sandbox.v1.Template
+	93,  // 85: tenki.sandbox.v1.BuildTemplateRequest.build_secrets:type_name -> tenki.sandbox.v1.BuildTemplateRequest.BuildSecretsEntry
+	94,  // 86: tenki.sandbox.v1.BuildTemplateRequest.build_env:type_name -> tenki.sandbox.v1.BuildTemplateRequest.BuildEnvEntry
+	40,  // 87: tenki.sandbox.v1.BuildTemplateResponse.build:type_name -> tenki.sandbox.v1.TemplateBuild
+	63,  // 88: tenki.sandbox.v1.BuildTemplateResponse.warnings:type_name -> tenki.sandbox.v1.TemplateWarning
+	12,  // 89: tenki.sandbox.v1.TemplateWarning.code:type_name -> tenki.sandbox.v1.TemplateWarningCode
+	40,  // 90: tenki.sandbox.v1.CancelTemplateBuildResponse.build:type_name -> tenki.sandbox.v1.TemplateBuild
+	40,  // 91: tenki.sandbox.v1.GetTemplateBuildResponse.build:type_name -> tenki.sandbox.v1.TemplateBuild
+	40,  // 92: tenki.sandbox.v1.ListActiveTemplateBuildsResponse.builds:type_name -> tenki.sandbox.v1.TemplateBuild
+	0,   // 93: tenki.sandbox.v1.TemplateBuildEntry.state:type_name -> tenki.sandbox.v1.TemplateBuildState
+	96,  // 94: tenki.sandbox.v1.TemplateBuildEntry.started_at:type_name -> google.protobuf.Timestamp
+	96,  // 95: tenki.sandbox.v1.TemplateBuildEntry.completed_at:type_name -> google.protobuf.Timestamp
+	70,  // 96: tenki.sandbox.v1.ListTemplateBuildsResponse.builds:type_name -> tenki.sandbox.v1.TemplateBuildEntry
+	48,  // 97: tenki.sandbox.v1.ListTemplateBuildsResponse.storage:type_name -> tenki.sandbox.v1.TemplateBuildStorage
+	96,  // 98: tenki.sandbox.v1.TemplateContextArchive.created_at:type_name -> google.protobuf.Timestamp
+	96,  // 99: tenki.sandbox.v1.TemplateContextArchive.expires_at:type_name -> google.protobuf.Timestamp
+	75,  // 100: tenki.sandbox.v1.GetTemplateContextResponse.context:type_name -> tenki.sandbox.v1.TemplateContextArchive
+	15,  // 101: tenki.sandbox.v1.BeginTemplateContextUploadRequest.dockerfile:type_name -> tenki.sandbox.v1.TemplateDockerfile
+	75,  // 102: tenki.sandbox.v1.BeginTemplateContextUploadResponse.context:type_name -> tenki.sandbox.v1.TemplateContextArchive
+	75,  // 103: tenki.sandbox.v1.CompleteTemplateContextUploadResponse.context:type_name -> tenki.sandbox.v1.TemplateContextArchive
+	104, // [104:104] is the sub-list for method output_type
+	104, // [104:104] is the sub-list for method input_type
+	104, // [104:104] is the sub-list for extension type_name
+	104, // [104:104] is the sub-list for extension extendee
+	0,   // [0:104] is the sub-list for field type_name
 }
 
 func init() { file_tenki_sandbox_v1_template_proto_init() }
@@ -5728,16 +6686,18 @@ func file_tenki_sandbox_v1_template_proto_init() {
 	}
 	file_tenki_sandbox_v1_registry_proto_init()
 	file_tenki_sandbox_v1_secret_file_proto_init()
-	file_tenki_sandbox_v1_template_proto_msgTypes[2].OneofWrappers = []any{
+	file_tenki_sandbox_v1_template_proto_msgTypes[3].OneofWrappers = []any{
 		(*TemplateBase_Image)(nil),
 		(*TemplateBase_TemplateId)(nil),
 		(*TemplateBase_SnapshotId)(nil),
+		(*TemplateBase_ContainerImage)(nil),
 	}
-	file_tenki_sandbox_v1_template_proto_msgTypes[4].OneofWrappers = []any{
+	file_tenki_sandbox_v1_template_proto_msgTypes[6].OneofWrappers = []any{
 		(*TemplateContextSource_Git)(nil),
+		(*TemplateContextSource_Upload)(nil),
 	}
-	file_tenki_sandbox_v1_template_proto_msgTypes[6].OneofWrappers = []any{}
-	file_tenki_sandbox_v1_template_proto_msgTypes[8].OneofWrappers = []any{
+	file_tenki_sandbox_v1_template_proto_msgTypes[9].OneofWrappers = []any{}
+	file_tenki_sandbox_v1_template_proto_msgTypes[11].OneofWrappers = []any{
 		(*TemplateStep_Run)(nil),
 		(*TemplateStep_Copy)(nil),
 		(*TemplateStep_WriteFile)(nil),
@@ -5750,38 +6710,38 @@ func file_tenki_sandbox_v1_template_proto_init() {
 		(*TemplateStep_Npm)(nil),
 		(*TemplateStep_Bun)(nil),
 	}
-	file_tenki_sandbox_v1_template_proto_msgTypes[11].OneofWrappers = []any{}
-	file_tenki_sandbox_v1_template_proto_msgTypes[12].OneofWrappers = []any{}
-	file_tenki_sandbox_v1_template_proto_msgTypes[17].OneofWrappers = []any{
+	file_tenki_sandbox_v1_template_proto_msgTypes[14].OneofWrappers = []any{}
+	file_tenki_sandbox_v1_template_proto_msgTypes[15].OneofWrappers = []any{}
+	file_tenki_sandbox_v1_template_proto_msgTypes[20].OneofWrappers = []any{
 		(*TemplateRuntime_Start)(nil),
 		(*TemplateRuntime_ProcessCompose)(nil),
 	}
-	file_tenki_sandbox_v1_template_proto_msgTypes[21].OneofWrappers = []any{
+	file_tenki_sandbox_v1_template_proto_msgTypes[24].OneofWrappers = []any{
 		(*TemplateSnapshotCheck_Port)(nil),
 		(*TemplateSnapshotCheck_Http)(nil),
 		(*TemplateSnapshotCheck_Exec)(nil),
 	}
-	file_tenki_sandbox_v1_template_proto_msgTypes[24].OneofWrappers = []any{}
-	file_tenki_sandbox_v1_template_proto_msgTypes[25].OneofWrappers = []any{}
 	file_tenki_sandbox_v1_template_proto_msgTypes[27].OneofWrappers = []any{}
-	file_tenki_sandbox_v1_template_proto_msgTypes[28].OneofWrappers = []any{
+	file_tenki_sandbox_v1_template_proto_msgTypes[28].OneofWrappers = []any{}
+	file_tenki_sandbox_v1_template_proto_msgTypes[30].OneofWrappers = []any{}
+	file_tenki_sandbox_v1_template_proto_msgTypes[31].OneofWrappers = []any{
 		(*TemplateBuildEvent_Log)(nil),
 		(*TemplateBuildEvent_Progress)(nil),
 	}
-	file_tenki_sandbox_v1_template_proto_msgTypes[29].OneofWrappers = []any{}
-	file_tenki_sandbox_v1_template_proto_msgTypes[31].OneofWrappers = []any{}
-	file_tenki_sandbox_v1_template_proto_msgTypes[33].OneofWrappers = []any{}
-	file_tenki_sandbox_v1_template_proto_msgTypes[38].OneofWrappers = []any{}
+	file_tenki_sandbox_v1_template_proto_msgTypes[32].OneofWrappers = []any{}
+	file_tenki_sandbox_v1_template_proto_msgTypes[34].OneofWrappers = []any{}
+	file_tenki_sandbox_v1_template_proto_msgTypes[36].OneofWrappers = []any{}
 	file_tenki_sandbox_v1_template_proto_msgTypes[41].OneofWrappers = []any{}
-	file_tenki_sandbox_v1_template_proto_msgTypes[45].OneofWrappers = []any{}
-	file_tenki_sandbox_v1_template_proto_msgTypes[54].OneofWrappers = []any{}
+	file_tenki_sandbox_v1_template_proto_msgTypes[44].OneofWrappers = []any{}
+	file_tenki_sandbox_v1_template_proto_msgTypes[48].OneofWrappers = []any{}
+	file_tenki_sandbox_v1_template_proto_msgTypes[57].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_tenki_sandbox_v1_template_proto_rawDesc), len(file_tenki_sandbox_v1_template_proto_rawDesc)),
 			NumEnums:      13,
-			NumMessages:   68,
+			NumMessages:   82,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

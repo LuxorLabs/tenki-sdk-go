@@ -3,11 +3,14 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 	"pgregory.net/rapid"
 )
 
@@ -147,6 +150,17 @@ func TestMapError_TypedMappings(t *testing.T) {
 			want: ErrStorageConnectionNotFound,
 		},
 		{
+			name: "registry credential not found",
+			err:  connect.NewError(connect.CodeNotFound, errors.New("registry credential not found")),
+			want: ErrRegistryCredentialNotFound,
+		},
+		{
+			name: "AWS role registry credentials unavailable",
+			err: connect.NewError(connect.CodeFailedPrecondition,
+				errors.New("AWS role registry credentials are not available; use AWS access keys instead")),
+			want: ErrRegistryCredentialRoleUnavailable,
+		},
+		{
 			name: "storage mount not found",
 			err:  connect.NewError(connect.CodeNotFound, errors.New("storage mount not found")),
 			want: ErrStorageMountNotFound,
@@ -233,6 +247,67 @@ func TestMapError_UnavailableIsRetryableAndKeepsConnectCode(t *testing.T) {
 	ssh := mapError(connect.NewError(connect.CodeUnavailable, errors.New("failed to open ssh tunnel")))
 	if errors.Is(ssh, ErrUnavailable) {
 		t.Fatalf("ssh unavailable = %v, want only ErrSSHUnavailable", ssh)
+	}
+}
+
+func Test_mapTemplateSpecError(t *testing.T) {
+	tests := []struct {
+		name   string
+		roots  []string
+		number int32
+		want   *TemplateSpecValidationError
+	}{
+		{name: "When_path_is_absent_then_should_keep_invalid_argument", roots: []string{""}},
+		{
+			name:  "When_spec_paths_are_relative_then_should_keep_all_violations",
+			roots: []string{"base", "container_image", "runtime"},
+			want: &TemplateSpecValidationError{Violations: []TemplateSpecViolation{
+				{Field: "base"}, {Field: "containerImage"}, {Field: "runtime"},
+			}},
+		},
+		{name: "When_resources_are_legacy_then_should_keep_invalid_argument", roots: []string{"resources"}, number: 7},
+		{
+			name:  "When_resources_belong_to_spec_then_should_return_spec_error",
+			roots: []string{"resources"}, number: 8,
+			want: &TemplateSpecValidationError{Violations: []TemplateSpecViolation{{Field: "resources"}}},
+		},
+		{name: "When_name_is_invalid_then_should_keep_invalid_argument", roots: []string{"name"}},
+		{name: "When_tags_are_invalid_then_should_keep_invalid_argument", roots: []string{"tags"}},
+		{name: "When_workspace_is_invalid_then_should_keep_invalid_argument", roots: []string{"workspace_id"}},
+		{name: "When_parent_is_invalid_then_should_keep_invalid_argument", roots: []string{"parent_template_id"}},
+		{name: "When_build_env_is_invalid_then_should_keep_invalid_argument", roots: []string{"build_env"}},
+		{name: "When_base_image_id_is_invalid_then_should_keep_invalid_argument", roots: []string{"base_image_id"}},
+		{name: "When_details_mix_spec_and_tags_then_should_keep_invalid_argument", roots: []string{"builder_spec", "tags"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rpcErr := connect.NewError(connect.CodeInvalidArgument, errors.New("validation failed"))
+			for _, root := range tt.roots {
+				violation := &validate.Violation{}
+				if root != "" {
+					violation.Field = &validate.FieldPath{Elements: []*validate.FieldPathElement{
+						{FieldName: proto.String(root), FieldNumber: proto.Int32(tt.number)},
+					}}
+				}
+				detail, err := connect.NewErrorDetail(&validate.Violations{Violations: []*validate.Violation{violation}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				rpcErr.AddDetail(detail)
+			}
+			err := mapTemplateSpecError(rpcErr)
+			if !errors.Is(err, ErrInvalidArgument) {
+				t.Fatalf("expected ErrInvalidArgument, got %v", err)
+			}
+			wantSpec := tt.want != nil
+			if errors.Is(err, ErrTemplateSpecInvalid) != wantSpec {
+				t.Fatalf("unexpected error chain for %v", err)
+			}
+			var got *TemplateSpecValidationError
+			if errors.As(err, &got) != wantSpec || !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("spec error = %#v, want %#v", got, tt.want)
+			}
+		})
 	}
 }
 

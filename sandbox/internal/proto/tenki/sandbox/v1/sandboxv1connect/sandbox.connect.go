@@ -161,6 +161,24 @@ const (
 	// SandboxServiceSaveStorageDefaultsProcedure is the fully-qualified name of the SandboxService's
 	// SaveStorageDefaults RPC.
 	SandboxServiceSaveStorageDefaultsProcedure = "/tenki.sandbox.v1.SandboxService/SaveStorageDefaults"
+	// SandboxServiceCreateRegistryCredentialProcedure is the fully-qualified name of the
+	// SandboxService's CreateRegistryCredential RPC.
+	SandboxServiceCreateRegistryCredentialProcedure = "/tenki.sandbox.v1.SandboxService/CreateRegistryCredential"
+	// SandboxServiceGetRegistryCredentialProcedure is the fully-qualified name of the SandboxService's
+	// GetRegistryCredential RPC.
+	SandboxServiceGetRegistryCredentialProcedure = "/tenki.sandbox.v1.SandboxService/GetRegistryCredential"
+	// SandboxServiceListRegistryCredentialsProcedure is the fully-qualified name of the
+	// SandboxService's ListRegistryCredentials RPC.
+	SandboxServiceListRegistryCredentialsProcedure = "/tenki.sandbox.v1.SandboxService/ListRegistryCredentials"
+	// SandboxServiceUpdateRegistryCredentialProcedure is the fully-qualified name of the
+	// SandboxService's UpdateRegistryCredential RPC.
+	SandboxServiceUpdateRegistryCredentialProcedure = "/tenki.sandbox.v1.SandboxService/UpdateRegistryCredential"
+	// SandboxServiceDeleteRegistryCredentialProcedure is the fully-qualified name of the
+	// SandboxService's DeleteRegistryCredential RPC.
+	SandboxServiceDeleteRegistryCredentialProcedure = "/tenki.sandbox.v1.SandboxService/DeleteRegistryCredential"
+	// SandboxServiceTestRegistryCredentialProcedure is the fully-qualified name of the SandboxService's
+	// TestRegistryCredential RPC.
+	SandboxServiceTestRegistryCredentialProcedure = "/tenki.sandbox.v1.SandboxService/TestRegistryCredential"
 	// SandboxServiceExecuteCommandProcedure is the fully-qualified name of the SandboxService's
 	// ExecuteCommand RPC.
 	SandboxServiceExecuteCommandProcedure = "/tenki.sandbox.v1.SandboxService/ExecuteCommand"
@@ -308,6 +326,18 @@ const (
 	// SandboxServiceDeleteTemplateBuildProcedure is the fully-qualified name of the SandboxService's
 	// DeleteTemplateBuild RPC.
 	SandboxServiceDeleteTemplateBuildProcedure = "/tenki.sandbox.v1.SandboxService/DeleteTemplateBuild"
+	// SandboxServiceGetTemplateContextProcedure is the fully-qualified name of the SandboxService's
+	// GetTemplateContext RPC.
+	SandboxServiceGetTemplateContextProcedure = "/tenki.sandbox.v1.SandboxService/GetTemplateContext"
+	// SandboxServiceBeginTemplateContextUploadProcedure is the fully-qualified name of the
+	// SandboxService's BeginTemplateContextUpload RPC.
+	SandboxServiceBeginTemplateContextUploadProcedure = "/tenki.sandbox.v1.SandboxService/BeginTemplateContextUpload"
+	// SandboxServiceUploadTemplateContextPartProcedure is the fully-qualified name of the
+	// SandboxService's UploadTemplateContextPart RPC.
+	SandboxServiceUploadTemplateContextPartProcedure = "/tenki.sandbox.v1.SandboxService/UploadTemplateContextPart"
+	// SandboxServiceCompleteTemplateContextUploadProcedure is the fully-qualified name of the
+	// SandboxService's CompleteTemplateContextUpload RPC.
+	SandboxServiceCompleteTemplateContextUploadProcedure = "/tenki.sandbox.v1.SandboxService/CompleteTemplateContextUpload"
 	// SandboxServicePublishRegistryImageProcedure is the fully-qualified name of the SandboxService's
 	// PublishRegistryImage RPC.
 	SandboxServicePublishRegistryImageProcedure = "/tenki.sandbox.v1.SandboxService/PublishRegistryImage"
@@ -447,6 +477,15 @@ type SandboxServiceClient interface {
 	DetachStorageMount(context.Context, *connect.Request[v1.DetachStorageMountRequest]) (*connect.Response[v1.DetachStorageMountResponse], error)
 	GetStorageDefaults(context.Context, *connect.Request[v1.GetStorageDefaultsRequest]) (*connect.Response[v1.GetStorageDefaultsResponse], error)
 	SaveStorageDefaults(context.Context, *connect.Request[v1.SaveStorageDefaultsRequest]) (*connect.Response[v1.SaveStorageDefaultsResponse], error)
+	// Registry credentials container image builds pull private images with. Only workspace admins and API keys with
+	// Secrets access manage them; secrets are never returned.
+	CreateRegistryCredential(context.Context, *connect.Request[v1.CreateRegistryCredentialRequest]) (*connect.Response[v1.CreateRegistryCredentialResponse], error)
+	GetRegistryCredential(context.Context, *connect.Request[v1.GetRegistryCredentialRequest]) (*connect.Response[v1.GetRegistryCredentialResponse], error)
+	ListRegistryCredentials(context.Context, *connect.Request[v1.ListRegistryCredentialsRequest]) (*connect.Response[v1.ListRegistryCredentialsResponse], error)
+	UpdateRegistryCredential(context.Context, *connect.Request[v1.UpdateRegistryCredentialRequest]) (*connect.Response[v1.UpdateRegistryCredentialResponse], error)
+	DeleteRegistryCredential(context.Context, *connect.Request[v1.DeleteRegistryCredentialRequest]) (*connect.Response[v1.DeleteRegistryCredentialResponse], error)
+	// Reads an image manifest with the credential, as a build would; only workspace admins and API keys with Secrets access.
+	TestRegistryCredential(context.Context, *connect.Request[v1.TestRegistryCredentialRequest]) (*connect.Response[v1.TestRegistryCredentialResponse], error)
 	// Deprecated: do not use.
 	ExecuteCommand(context.Context, *connect.Request[v1.ExecuteCommandRequest]) (*connect.Response[v1.ExecuteCommandResponse], error)
 	// Deprecated: do not use.
@@ -513,6 +552,12 @@ type SandboxServiceClient interface {
 	ListActiveTemplateBuilds(context.Context, *connect.Request[v1.ListActiveTemplateBuildsRequest]) (*connect.Response[v1.ListActiveTemplateBuildsResponse], error)
 	ListTemplateBuilds(context.Context, *connect.Request[v1.ListTemplateBuildsRequest]) (*connect.Response[v1.ListTemplateBuildsResponse], error)
 	DeleteTemplateBuild(context.Context, *connect.Request[v1.DeleteTemplateBuildRequest]) (*connect.Response[v1.DeleteTemplateBuildResponse], error)
+	// Uploaded build contexts for template copy steps: check whether the workspace already has an archive, else
+	// begin an upload, send its parts and complete it. Completing verifies the SHA-256 and the archive's entries.
+	GetTemplateContext(context.Context, *connect.Request[v1.GetTemplateContextRequest]) (*connect.Response[v1.GetTemplateContextResponse], error)
+	BeginTemplateContextUpload(context.Context, *connect.Request[v1.BeginTemplateContextUploadRequest]) (*connect.Response[v1.BeginTemplateContextUploadResponse], error)
+	UploadTemplateContextPart(context.Context, *connect.Request[v1.UploadTemplateContextPartRequest]) (*connect.Response[v1.UploadTemplateContextPartResponse], error)
+	CompleteTemplateContextUpload(context.Context, *connect.Request[v1.CompleteTemplateContextUploadRequest]) (*connect.Response[v1.CompleteTemplateContextUploadResponse], error)
 	PublishRegistryImage(context.Context, *connect.Request[v1.PublishRegistryImageRequest]) (*connect.Response[v1.PublishRegistryImageResponse], error)
 	SetRegistryImageVisibility(context.Context, *connect.Request[v1.SetRegistryImageVisibilityRequest]) (*connect.Response[v1.SetRegistryImageVisibilityResponse], error)
 	DeleteRegistryImage(context.Context, *connect.Request[v1.DeleteRegistryImageRequest]) (*connect.Response[v1.DeleteRegistryImageResponse], error)
@@ -787,6 +832,42 @@ func NewSandboxServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			httpClient,
 			baseURL+SandboxServiceSaveStorageDefaultsProcedure,
 			connect.WithSchema(sandboxServiceMethods.ByName("SaveStorageDefaults")),
+			connect.WithClientOptions(opts...),
+		),
+		createRegistryCredential: connect.NewClient[v1.CreateRegistryCredentialRequest, v1.CreateRegistryCredentialResponse](
+			httpClient,
+			baseURL+SandboxServiceCreateRegistryCredentialProcedure,
+			connect.WithSchema(sandboxServiceMethods.ByName("CreateRegistryCredential")),
+			connect.WithClientOptions(opts...),
+		),
+		getRegistryCredential: connect.NewClient[v1.GetRegistryCredentialRequest, v1.GetRegistryCredentialResponse](
+			httpClient,
+			baseURL+SandboxServiceGetRegistryCredentialProcedure,
+			connect.WithSchema(sandboxServiceMethods.ByName("GetRegistryCredential")),
+			connect.WithClientOptions(opts...),
+		),
+		listRegistryCredentials: connect.NewClient[v1.ListRegistryCredentialsRequest, v1.ListRegistryCredentialsResponse](
+			httpClient,
+			baseURL+SandboxServiceListRegistryCredentialsProcedure,
+			connect.WithSchema(sandboxServiceMethods.ByName("ListRegistryCredentials")),
+			connect.WithClientOptions(opts...),
+		),
+		updateRegistryCredential: connect.NewClient[v1.UpdateRegistryCredentialRequest, v1.UpdateRegistryCredentialResponse](
+			httpClient,
+			baseURL+SandboxServiceUpdateRegistryCredentialProcedure,
+			connect.WithSchema(sandboxServiceMethods.ByName("UpdateRegistryCredential")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteRegistryCredential: connect.NewClient[v1.DeleteRegistryCredentialRequest, v1.DeleteRegistryCredentialResponse](
+			httpClient,
+			baseURL+SandboxServiceDeleteRegistryCredentialProcedure,
+			connect.WithSchema(sandboxServiceMethods.ByName("DeleteRegistryCredential")),
+			connect.WithClientOptions(opts...),
+		),
+		testRegistryCredential: connect.NewClient[v1.TestRegistryCredentialRequest, v1.TestRegistryCredentialResponse](
+			httpClient,
+			baseURL+SandboxServiceTestRegistryCredentialProcedure,
+			connect.WithSchema(sandboxServiceMethods.ByName("TestRegistryCredential")),
 			connect.WithClientOptions(opts...),
 		),
 		executeCommand: connect.NewClient[v1.ExecuteCommandRequest, v1.ExecuteCommandResponse](
@@ -1083,6 +1164,30 @@ func NewSandboxServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(sandboxServiceMethods.ByName("DeleteTemplateBuild")),
 			connect.WithClientOptions(opts...),
 		),
+		getTemplateContext: connect.NewClient[v1.GetTemplateContextRequest, v1.GetTemplateContextResponse](
+			httpClient,
+			baseURL+SandboxServiceGetTemplateContextProcedure,
+			connect.WithSchema(sandboxServiceMethods.ByName("GetTemplateContext")),
+			connect.WithClientOptions(opts...),
+		),
+		beginTemplateContextUpload: connect.NewClient[v1.BeginTemplateContextUploadRequest, v1.BeginTemplateContextUploadResponse](
+			httpClient,
+			baseURL+SandboxServiceBeginTemplateContextUploadProcedure,
+			connect.WithSchema(sandboxServiceMethods.ByName("BeginTemplateContextUpload")),
+			connect.WithClientOptions(opts...),
+		),
+		uploadTemplateContextPart: connect.NewClient[v1.UploadTemplateContextPartRequest, v1.UploadTemplateContextPartResponse](
+			httpClient,
+			baseURL+SandboxServiceUploadTemplateContextPartProcedure,
+			connect.WithSchema(sandboxServiceMethods.ByName("UploadTemplateContextPart")),
+			connect.WithClientOptions(opts...),
+		),
+		completeTemplateContextUpload: connect.NewClient[v1.CompleteTemplateContextUploadRequest, v1.CompleteTemplateContextUploadResponse](
+			httpClient,
+			baseURL+SandboxServiceCompleteTemplateContextUploadProcedure,
+			connect.WithSchema(sandboxServiceMethods.ByName("CompleteTemplateContextUpload")),
+			connect.WithClientOptions(opts...),
+		),
 		publishRegistryImage: connect.NewClient[v1.PublishRegistryImageRequest, v1.PublishRegistryImageResponse](
 			httpClient,
 			baseURL+SandboxServicePublishRegistryImageProcedure,
@@ -1248,6 +1353,12 @@ type sandboxServiceClient struct {
 	detachStorageMount                    *connect.Client[v1.DetachStorageMountRequest, v1.DetachStorageMountResponse]
 	getStorageDefaults                    *connect.Client[v1.GetStorageDefaultsRequest, v1.GetStorageDefaultsResponse]
 	saveStorageDefaults                   *connect.Client[v1.SaveStorageDefaultsRequest, v1.SaveStorageDefaultsResponse]
+	createRegistryCredential              *connect.Client[v1.CreateRegistryCredentialRequest, v1.CreateRegistryCredentialResponse]
+	getRegistryCredential                 *connect.Client[v1.GetRegistryCredentialRequest, v1.GetRegistryCredentialResponse]
+	listRegistryCredentials               *connect.Client[v1.ListRegistryCredentialsRequest, v1.ListRegistryCredentialsResponse]
+	updateRegistryCredential              *connect.Client[v1.UpdateRegistryCredentialRequest, v1.UpdateRegistryCredentialResponse]
+	deleteRegistryCredential              *connect.Client[v1.DeleteRegistryCredentialRequest, v1.DeleteRegistryCredentialResponse]
+	testRegistryCredential                *connect.Client[v1.TestRegistryCredentialRequest, v1.TestRegistryCredentialResponse]
 	executeCommand                        *connect.Client[v1.ExecuteCommandRequest, v1.ExecuteCommandResponse]
 	streamCommandOutput                   *connect.Client[v1.StreamCommandOutputRequest, v1.StreamCommandOutputResponse]
 	gitOperation                          *connect.Client[v1.GitOperationRequest, v1.GitOperationResponse]
@@ -1297,6 +1408,10 @@ type sandboxServiceClient struct {
 	listActiveTemplateBuilds              *connect.Client[v1.ListActiveTemplateBuildsRequest, v1.ListActiveTemplateBuildsResponse]
 	listTemplateBuilds                    *connect.Client[v1.ListTemplateBuildsRequest, v1.ListTemplateBuildsResponse]
 	deleteTemplateBuild                   *connect.Client[v1.DeleteTemplateBuildRequest, v1.DeleteTemplateBuildResponse]
+	getTemplateContext                    *connect.Client[v1.GetTemplateContextRequest, v1.GetTemplateContextResponse]
+	beginTemplateContextUpload            *connect.Client[v1.BeginTemplateContextUploadRequest, v1.BeginTemplateContextUploadResponse]
+	uploadTemplateContextPart             *connect.Client[v1.UploadTemplateContextPartRequest, v1.UploadTemplateContextPartResponse]
+	completeTemplateContextUpload         *connect.Client[v1.CompleteTemplateContextUploadRequest, v1.CompleteTemplateContextUploadResponse]
 	publishRegistryImage                  *connect.Client[v1.PublishRegistryImageRequest, v1.PublishRegistryImageResponse]
 	setRegistryImageVisibility            *connect.Client[v1.SetRegistryImageVisibilityRequest, v1.SetRegistryImageVisibilityResponse]
 	deleteRegistryImage                   *connect.Client[v1.DeleteRegistryImageRequest, v1.DeleteRegistryImageResponse]
@@ -1525,6 +1640,36 @@ func (c *sandboxServiceClient) GetStorageDefaults(ctx context.Context, req *conn
 // SaveStorageDefaults calls tenki.sandbox.v1.SandboxService.SaveStorageDefaults.
 func (c *sandboxServiceClient) SaveStorageDefaults(ctx context.Context, req *connect.Request[v1.SaveStorageDefaultsRequest]) (*connect.Response[v1.SaveStorageDefaultsResponse], error) {
 	return c.saveStorageDefaults.CallUnary(ctx, req)
+}
+
+// CreateRegistryCredential calls tenki.sandbox.v1.SandboxService.CreateRegistryCredential.
+func (c *sandboxServiceClient) CreateRegistryCredential(ctx context.Context, req *connect.Request[v1.CreateRegistryCredentialRequest]) (*connect.Response[v1.CreateRegistryCredentialResponse], error) {
+	return c.createRegistryCredential.CallUnary(ctx, req)
+}
+
+// GetRegistryCredential calls tenki.sandbox.v1.SandboxService.GetRegistryCredential.
+func (c *sandboxServiceClient) GetRegistryCredential(ctx context.Context, req *connect.Request[v1.GetRegistryCredentialRequest]) (*connect.Response[v1.GetRegistryCredentialResponse], error) {
+	return c.getRegistryCredential.CallUnary(ctx, req)
+}
+
+// ListRegistryCredentials calls tenki.sandbox.v1.SandboxService.ListRegistryCredentials.
+func (c *sandboxServiceClient) ListRegistryCredentials(ctx context.Context, req *connect.Request[v1.ListRegistryCredentialsRequest]) (*connect.Response[v1.ListRegistryCredentialsResponse], error) {
+	return c.listRegistryCredentials.CallUnary(ctx, req)
+}
+
+// UpdateRegistryCredential calls tenki.sandbox.v1.SandboxService.UpdateRegistryCredential.
+func (c *sandboxServiceClient) UpdateRegistryCredential(ctx context.Context, req *connect.Request[v1.UpdateRegistryCredentialRequest]) (*connect.Response[v1.UpdateRegistryCredentialResponse], error) {
+	return c.updateRegistryCredential.CallUnary(ctx, req)
+}
+
+// DeleteRegistryCredential calls tenki.sandbox.v1.SandboxService.DeleteRegistryCredential.
+func (c *sandboxServiceClient) DeleteRegistryCredential(ctx context.Context, req *connect.Request[v1.DeleteRegistryCredentialRequest]) (*connect.Response[v1.DeleteRegistryCredentialResponse], error) {
+	return c.deleteRegistryCredential.CallUnary(ctx, req)
+}
+
+// TestRegistryCredential calls tenki.sandbox.v1.SandboxService.TestRegistryCredential.
+func (c *sandboxServiceClient) TestRegistryCredential(ctx context.Context, req *connect.Request[v1.TestRegistryCredentialRequest]) (*connect.Response[v1.TestRegistryCredentialResponse], error) {
+	return c.testRegistryCredential.CallUnary(ctx, req)
 }
 
 // ExecuteCommand calls tenki.sandbox.v1.SandboxService.ExecuteCommand.
@@ -1785,6 +1930,27 @@ func (c *sandboxServiceClient) DeleteTemplateBuild(ctx context.Context, req *con
 	return c.deleteTemplateBuild.CallUnary(ctx, req)
 }
 
+// GetTemplateContext calls tenki.sandbox.v1.SandboxService.GetTemplateContext.
+func (c *sandboxServiceClient) GetTemplateContext(ctx context.Context, req *connect.Request[v1.GetTemplateContextRequest]) (*connect.Response[v1.GetTemplateContextResponse], error) {
+	return c.getTemplateContext.CallUnary(ctx, req)
+}
+
+// BeginTemplateContextUpload calls tenki.sandbox.v1.SandboxService.BeginTemplateContextUpload.
+func (c *sandboxServiceClient) BeginTemplateContextUpload(ctx context.Context, req *connect.Request[v1.BeginTemplateContextUploadRequest]) (*connect.Response[v1.BeginTemplateContextUploadResponse], error) {
+	return c.beginTemplateContextUpload.CallUnary(ctx, req)
+}
+
+// UploadTemplateContextPart calls tenki.sandbox.v1.SandboxService.UploadTemplateContextPart.
+func (c *sandboxServiceClient) UploadTemplateContextPart(ctx context.Context, req *connect.Request[v1.UploadTemplateContextPartRequest]) (*connect.Response[v1.UploadTemplateContextPartResponse], error) {
+	return c.uploadTemplateContextPart.CallUnary(ctx, req)
+}
+
+// CompleteTemplateContextUpload calls
+// tenki.sandbox.v1.SandboxService.CompleteTemplateContextUpload.
+func (c *sandboxServiceClient) CompleteTemplateContextUpload(ctx context.Context, req *connect.Request[v1.CompleteTemplateContextUploadRequest]) (*connect.Response[v1.CompleteTemplateContextUploadResponse], error) {
+	return c.completeTemplateContextUpload.CallUnary(ctx, req)
+}
+
 // PublishRegistryImage calls tenki.sandbox.v1.SandboxService.PublishRegistryImage.
 func (c *sandboxServiceClient) PublishRegistryImage(ctx context.Context, req *connect.Request[v1.PublishRegistryImageRequest]) (*connect.Response[v1.PublishRegistryImageResponse], error) {
 	return c.publishRegistryImage.CallUnary(ctx, req)
@@ -1932,6 +2098,15 @@ type SandboxServiceHandler interface {
 	DetachStorageMount(context.Context, *connect.Request[v1.DetachStorageMountRequest]) (*connect.Response[v1.DetachStorageMountResponse], error)
 	GetStorageDefaults(context.Context, *connect.Request[v1.GetStorageDefaultsRequest]) (*connect.Response[v1.GetStorageDefaultsResponse], error)
 	SaveStorageDefaults(context.Context, *connect.Request[v1.SaveStorageDefaultsRequest]) (*connect.Response[v1.SaveStorageDefaultsResponse], error)
+	// Registry credentials container image builds pull private images with. Only workspace admins and API keys with
+	// Secrets access manage them; secrets are never returned.
+	CreateRegistryCredential(context.Context, *connect.Request[v1.CreateRegistryCredentialRequest]) (*connect.Response[v1.CreateRegistryCredentialResponse], error)
+	GetRegistryCredential(context.Context, *connect.Request[v1.GetRegistryCredentialRequest]) (*connect.Response[v1.GetRegistryCredentialResponse], error)
+	ListRegistryCredentials(context.Context, *connect.Request[v1.ListRegistryCredentialsRequest]) (*connect.Response[v1.ListRegistryCredentialsResponse], error)
+	UpdateRegistryCredential(context.Context, *connect.Request[v1.UpdateRegistryCredentialRequest]) (*connect.Response[v1.UpdateRegistryCredentialResponse], error)
+	DeleteRegistryCredential(context.Context, *connect.Request[v1.DeleteRegistryCredentialRequest]) (*connect.Response[v1.DeleteRegistryCredentialResponse], error)
+	// Reads an image manifest with the credential, as a build would; only workspace admins and API keys with Secrets access.
+	TestRegistryCredential(context.Context, *connect.Request[v1.TestRegistryCredentialRequest]) (*connect.Response[v1.TestRegistryCredentialResponse], error)
 	// Deprecated: do not use.
 	ExecuteCommand(context.Context, *connect.Request[v1.ExecuteCommandRequest]) (*connect.Response[v1.ExecuteCommandResponse], error)
 	// Deprecated: do not use.
@@ -1998,6 +2173,12 @@ type SandboxServiceHandler interface {
 	ListActiveTemplateBuilds(context.Context, *connect.Request[v1.ListActiveTemplateBuildsRequest]) (*connect.Response[v1.ListActiveTemplateBuildsResponse], error)
 	ListTemplateBuilds(context.Context, *connect.Request[v1.ListTemplateBuildsRequest]) (*connect.Response[v1.ListTemplateBuildsResponse], error)
 	DeleteTemplateBuild(context.Context, *connect.Request[v1.DeleteTemplateBuildRequest]) (*connect.Response[v1.DeleteTemplateBuildResponse], error)
+	// Uploaded build contexts for template copy steps: check whether the workspace already has an archive, else
+	// begin an upload, send its parts and complete it. Completing verifies the SHA-256 and the archive's entries.
+	GetTemplateContext(context.Context, *connect.Request[v1.GetTemplateContextRequest]) (*connect.Response[v1.GetTemplateContextResponse], error)
+	BeginTemplateContextUpload(context.Context, *connect.Request[v1.BeginTemplateContextUploadRequest]) (*connect.Response[v1.BeginTemplateContextUploadResponse], error)
+	UploadTemplateContextPart(context.Context, *connect.Request[v1.UploadTemplateContextPartRequest]) (*connect.Response[v1.UploadTemplateContextPartResponse], error)
+	CompleteTemplateContextUpload(context.Context, *connect.Request[v1.CompleteTemplateContextUploadRequest]) (*connect.Response[v1.CompleteTemplateContextUploadResponse], error)
 	PublishRegistryImage(context.Context, *connect.Request[v1.PublishRegistryImageRequest]) (*connect.Response[v1.PublishRegistryImageResponse], error)
 	SetRegistryImageVisibility(context.Context, *connect.Request[v1.SetRegistryImageVisibilityRequest]) (*connect.Response[v1.SetRegistryImageVisibilityResponse], error)
 	DeleteRegistryImage(context.Context, *connect.Request[v1.DeleteRegistryImageRequest]) (*connect.Response[v1.DeleteRegistryImageResponse], error)
@@ -2268,6 +2449,42 @@ func NewSandboxServiceHandler(svc SandboxServiceHandler, opts ...connect.Handler
 		SandboxServiceSaveStorageDefaultsProcedure,
 		svc.SaveStorageDefaults,
 		connect.WithSchema(sandboxServiceMethods.ByName("SaveStorageDefaults")),
+		connect.WithHandlerOptions(opts...),
+	)
+	sandboxServiceCreateRegistryCredentialHandler := connect.NewUnaryHandler(
+		SandboxServiceCreateRegistryCredentialProcedure,
+		svc.CreateRegistryCredential,
+		connect.WithSchema(sandboxServiceMethods.ByName("CreateRegistryCredential")),
+		connect.WithHandlerOptions(opts...),
+	)
+	sandboxServiceGetRegistryCredentialHandler := connect.NewUnaryHandler(
+		SandboxServiceGetRegistryCredentialProcedure,
+		svc.GetRegistryCredential,
+		connect.WithSchema(sandboxServiceMethods.ByName("GetRegistryCredential")),
+		connect.WithHandlerOptions(opts...),
+	)
+	sandboxServiceListRegistryCredentialsHandler := connect.NewUnaryHandler(
+		SandboxServiceListRegistryCredentialsProcedure,
+		svc.ListRegistryCredentials,
+		connect.WithSchema(sandboxServiceMethods.ByName("ListRegistryCredentials")),
+		connect.WithHandlerOptions(opts...),
+	)
+	sandboxServiceUpdateRegistryCredentialHandler := connect.NewUnaryHandler(
+		SandboxServiceUpdateRegistryCredentialProcedure,
+		svc.UpdateRegistryCredential,
+		connect.WithSchema(sandboxServiceMethods.ByName("UpdateRegistryCredential")),
+		connect.WithHandlerOptions(opts...),
+	)
+	sandboxServiceDeleteRegistryCredentialHandler := connect.NewUnaryHandler(
+		SandboxServiceDeleteRegistryCredentialProcedure,
+		svc.DeleteRegistryCredential,
+		connect.WithSchema(sandboxServiceMethods.ByName("DeleteRegistryCredential")),
+		connect.WithHandlerOptions(opts...),
+	)
+	sandboxServiceTestRegistryCredentialHandler := connect.NewUnaryHandler(
+		SandboxServiceTestRegistryCredentialProcedure,
+		svc.TestRegistryCredential,
+		connect.WithSchema(sandboxServiceMethods.ByName("TestRegistryCredential")),
 		connect.WithHandlerOptions(opts...),
 	)
 	sandboxServiceExecuteCommandHandler := connect.NewUnaryHandler(
@@ -2564,6 +2781,30 @@ func NewSandboxServiceHandler(svc SandboxServiceHandler, opts ...connect.Handler
 		connect.WithSchema(sandboxServiceMethods.ByName("DeleteTemplateBuild")),
 		connect.WithHandlerOptions(opts...),
 	)
+	sandboxServiceGetTemplateContextHandler := connect.NewUnaryHandler(
+		SandboxServiceGetTemplateContextProcedure,
+		svc.GetTemplateContext,
+		connect.WithSchema(sandboxServiceMethods.ByName("GetTemplateContext")),
+		connect.WithHandlerOptions(opts...),
+	)
+	sandboxServiceBeginTemplateContextUploadHandler := connect.NewUnaryHandler(
+		SandboxServiceBeginTemplateContextUploadProcedure,
+		svc.BeginTemplateContextUpload,
+		connect.WithSchema(sandboxServiceMethods.ByName("BeginTemplateContextUpload")),
+		connect.WithHandlerOptions(opts...),
+	)
+	sandboxServiceUploadTemplateContextPartHandler := connect.NewUnaryHandler(
+		SandboxServiceUploadTemplateContextPartProcedure,
+		svc.UploadTemplateContextPart,
+		connect.WithSchema(sandboxServiceMethods.ByName("UploadTemplateContextPart")),
+		connect.WithHandlerOptions(opts...),
+	)
+	sandboxServiceCompleteTemplateContextUploadHandler := connect.NewUnaryHandler(
+		SandboxServiceCompleteTemplateContextUploadProcedure,
+		svc.CompleteTemplateContextUpload,
+		connect.WithSchema(sandboxServiceMethods.ByName("CompleteTemplateContextUpload")),
+		connect.WithHandlerOptions(opts...),
+	)
 	sandboxServicePublishRegistryImageHandler := connect.NewUnaryHandler(
 		SandboxServicePublishRegistryImageProcedure,
 		svc.PublishRegistryImage,
@@ -2766,6 +3007,18 @@ func NewSandboxServiceHandler(svc SandboxServiceHandler, opts ...connect.Handler
 			sandboxServiceGetStorageDefaultsHandler.ServeHTTP(w, r)
 		case SandboxServiceSaveStorageDefaultsProcedure:
 			sandboxServiceSaveStorageDefaultsHandler.ServeHTTP(w, r)
+		case SandboxServiceCreateRegistryCredentialProcedure:
+			sandboxServiceCreateRegistryCredentialHandler.ServeHTTP(w, r)
+		case SandboxServiceGetRegistryCredentialProcedure:
+			sandboxServiceGetRegistryCredentialHandler.ServeHTTP(w, r)
+		case SandboxServiceListRegistryCredentialsProcedure:
+			sandboxServiceListRegistryCredentialsHandler.ServeHTTP(w, r)
+		case SandboxServiceUpdateRegistryCredentialProcedure:
+			sandboxServiceUpdateRegistryCredentialHandler.ServeHTTP(w, r)
+		case SandboxServiceDeleteRegistryCredentialProcedure:
+			sandboxServiceDeleteRegistryCredentialHandler.ServeHTTP(w, r)
+		case SandboxServiceTestRegistryCredentialProcedure:
+			sandboxServiceTestRegistryCredentialHandler.ServeHTTP(w, r)
 		case SandboxServiceExecuteCommandProcedure:
 			sandboxServiceExecuteCommandHandler.ServeHTTP(w, r)
 		case SandboxServiceStreamCommandOutputProcedure:
@@ -2864,6 +3117,14 @@ func NewSandboxServiceHandler(svc SandboxServiceHandler, opts ...connect.Handler
 			sandboxServiceListTemplateBuildsHandler.ServeHTTP(w, r)
 		case SandboxServiceDeleteTemplateBuildProcedure:
 			sandboxServiceDeleteTemplateBuildHandler.ServeHTTP(w, r)
+		case SandboxServiceGetTemplateContextProcedure:
+			sandboxServiceGetTemplateContextHandler.ServeHTTP(w, r)
+		case SandboxServiceBeginTemplateContextUploadProcedure:
+			sandboxServiceBeginTemplateContextUploadHandler.ServeHTTP(w, r)
+		case SandboxServiceUploadTemplateContextPartProcedure:
+			sandboxServiceUploadTemplateContextPartHandler.ServeHTTP(w, r)
+		case SandboxServiceCompleteTemplateContextUploadProcedure:
+			sandboxServiceCompleteTemplateContextUploadHandler.ServeHTTP(w, r)
 		case SandboxServicePublishRegistryImageProcedure:
 			sandboxServicePublishRegistryImageHandler.ServeHTTP(w, r)
 		case SandboxServiceSetRegistryImageVisibilityProcedure:
@@ -3073,6 +3334,30 @@ func (UnimplementedSandboxServiceHandler) SaveStorageDefaults(context.Context, *
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.sandbox.v1.SandboxService.SaveStorageDefaults is not implemented"))
 }
 
+func (UnimplementedSandboxServiceHandler) CreateRegistryCredential(context.Context, *connect.Request[v1.CreateRegistryCredentialRequest]) (*connect.Response[v1.CreateRegistryCredentialResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.sandbox.v1.SandboxService.CreateRegistryCredential is not implemented"))
+}
+
+func (UnimplementedSandboxServiceHandler) GetRegistryCredential(context.Context, *connect.Request[v1.GetRegistryCredentialRequest]) (*connect.Response[v1.GetRegistryCredentialResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.sandbox.v1.SandboxService.GetRegistryCredential is not implemented"))
+}
+
+func (UnimplementedSandboxServiceHandler) ListRegistryCredentials(context.Context, *connect.Request[v1.ListRegistryCredentialsRequest]) (*connect.Response[v1.ListRegistryCredentialsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.sandbox.v1.SandboxService.ListRegistryCredentials is not implemented"))
+}
+
+func (UnimplementedSandboxServiceHandler) UpdateRegistryCredential(context.Context, *connect.Request[v1.UpdateRegistryCredentialRequest]) (*connect.Response[v1.UpdateRegistryCredentialResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.sandbox.v1.SandboxService.UpdateRegistryCredential is not implemented"))
+}
+
+func (UnimplementedSandboxServiceHandler) DeleteRegistryCredential(context.Context, *connect.Request[v1.DeleteRegistryCredentialRequest]) (*connect.Response[v1.DeleteRegistryCredentialResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.sandbox.v1.SandboxService.DeleteRegistryCredential is not implemented"))
+}
+
+func (UnimplementedSandboxServiceHandler) TestRegistryCredential(context.Context, *connect.Request[v1.TestRegistryCredentialRequest]) (*connect.Response[v1.TestRegistryCredentialResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.sandbox.v1.SandboxService.TestRegistryCredential is not implemented"))
+}
+
 func (UnimplementedSandboxServiceHandler) ExecuteCommand(context.Context, *connect.Request[v1.ExecuteCommandRequest]) (*connect.Response[v1.ExecuteCommandResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.sandbox.v1.SandboxService.ExecuteCommand is not implemented"))
 }
@@ -3267,6 +3552,22 @@ func (UnimplementedSandboxServiceHandler) ListTemplateBuilds(context.Context, *c
 
 func (UnimplementedSandboxServiceHandler) DeleteTemplateBuild(context.Context, *connect.Request[v1.DeleteTemplateBuildRequest]) (*connect.Response[v1.DeleteTemplateBuildResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.sandbox.v1.SandboxService.DeleteTemplateBuild is not implemented"))
+}
+
+func (UnimplementedSandboxServiceHandler) GetTemplateContext(context.Context, *connect.Request[v1.GetTemplateContextRequest]) (*connect.Response[v1.GetTemplateContextResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.sandbox.v1.SandboxService.GetTemplateContext is not implemented"))
+}
+
+func (UnimplementedSandboxServiceHandler) BeginTemplateContextUpload(context.Context, *connect.Request[v1.BeginTemplateContextUploadRequest]) (*connect.Response[v1.BeginTemplateContextUploadResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.sandbox.v1.SandboxService.BeginTemplateContextUpload is not implemented"))
+}
+
+func (UnimplementedSandboxServiceHandler) UploadTemplateContextPart(context.Context, *connect.Request[v1.UploadTemplateContextPartRequest]) (*connect.Response[v1.UploadTemplateContextPartResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.sandbox.v1.SandboxService.UploadTemplateContextPart is not implemented"))
+}
+
+func (UnimplementedSandboxServiceHandler) CompleteTemplateContextUpload(context.Context, *connect.Request[v1.CompleteTemplateContextUploadRequest]) (*connect.Response[v1.CompleteTemplateContextUploadResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.sandbox.v1.SandboxService.CompleteTemplateContextUpload is not implemented"))
 }
 
 func (UnimplementedSandboxServiceHandler) PublishRegistryImage(context.Context, *connect.Request[v1.PublishRegistryImageRequest]) (*connect.Response[v1.PublishRegistryImageResponse], error) {

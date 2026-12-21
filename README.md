@@ -424,6 +424,82 @@ Delete it once every session started from it has terminated.
 - `(*Client).BuildTemplate(ctx, templateID) (*TemplateBuild, error)`
 - `(*Client).WaitForTemplateBuild(ctx, buildID) (*TemplateBuild, error)`
 
+#### Local build context
+
+Without `WithGitContext`, `Copy` sources are read from the current directory. `WithLocalContext(LocalContext{Dir, Paths, Ignore})`
+picks another directory, and only the copied paths are uploaded, minus anything matched by the directory's
+`.dockerignore`, `.luxorignore` or `Ignore` rules. A workspace reuses an uploaded archive by its SHA-256 digest. Different SDKs can produce different archives for the same files and upload them separately.
+`UploadTemplateContext` uploads ahead of time and `WithUploadedContext(sha256)` reuses the result.
+
+```go
+spec := sandbox.NewTemplateSpec().FromContainerImage("node:22").Copy("./app", "/app")
+tmpl, err := client.CreateTemplate(ctx, sandbox.WithTemplateName("node-app"), sandbox.WithTemplateSpec(spec))
+```
+
+#### Container images
+
+`TemplateSpec.FromContainerImage(ref, ContainerImageOptions{Platform, User, Env, Credential})` bases a template on a
+public OCI image such as `ubuntu:24.04` or `python:3.12-slim` (`FromImage` keeps selecting a Luxor image).
+Only `linux/amd64` is supported. Steps, exec and the start command run as the image's `USER` (or `User`)
+with its `ENV` and `WORKDIR`; `Env` adds variables to that environment, like a Dockerfile `ENV` (`RuntimeEnv` reaches
+only the start command). `StartFromImage()` runs its `ENTRYPOINT` and `CMD`. A Git context is optional.
+
+`Credential` selects the registry credential for a private image. If you specify one, the build fails when the registry rejects it.
+Without an explicit selection, Luxor tries the workspace's only matching credential when resolving the image. If the registry rejects it, Luxor retries anonymously and records a warning.
+When several credentials match, Luxor tries an anonymous pull. If the registry denies access, Luxor reports `IMAGE_REGISTRY_CREDENTIAL_AMBIGUOUS`. Check the repository name as well as the credential. Some registries also deny access to missing repositories.
+The builder uses the credential selected during resolution. If it is later deleted or rejected, the build fails.
+
+```go
+spec := sandbox.NewTemplateSpec().FromContainerImage("ubuntu:24.04").Run("apt-get update && apt-get install -y curl")
+tmpl, err := client.CreateTemplate(ctx, sandbox.WithTemplateName("ubuntu-curl"), sandbox.WithTemplateSpec(spec))
+if err != nil {
+	log.Fatal(err)
+}
+build, err := client.BuildTemplate(ctx, tmpl.ID, sandbox.WithWaitForCompletion(true))
+var imageErr *sandbox.ContainerImageError
+if errors.As(err, &imageErr) {
+	log.Fatalf("%s (%s)", imageErr.Message, imageErr.Code) // e.g. errors.Is(err, sandbox.ErrContainerImagePullFailed)
+} else if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(build.Provenance.ContainerImageDigest) // sha256:... the tag resolved to
+session, err := client.Create(ctx, sandbox.WithImage(build.Image))
+```
+
+A `*ContainerImageError` matches `ErrTemplateBuildFailed` and one of `ErrContainerImageUnsupported` (no shell,
+not linux/amd64, unsupported manifest or layer), `ErrContainerImageTooLarge` (over the image size limit or the
+template disk) or `ErrContainerImagePullFailed` (not found, unauthorized, blocked registry, digest mismatch).
+`Build` is set, and the error also unwraps to `*TemplateBuildFailedError`, when the build had started; a registry
+outage returns the retryable `ErrUnavailable`.
+
+#### Dockerfiles
+
+If the Dockerfile cannot be read, `FromDockerfile` retains the error on the spec. Call `Validate()` to get a `TemplateSpecValidationError` immediately. Create and update also validate the spec before submitting it.
+
+`TemplateSpec.FromDockerfile(pathOrContent, DockerfileOptions{Context, BuildArgs, Credential})` builds a template from a
+single-stage Dockerfile, given as a path or as its text. `FROM` becomes the container image base; `RUN`, `COPY`,
+`ADD` and `WORKDIR` run in order with the `USER`, `ENV` and `SHELL` in effect at their line; `CMD` or `ENTRYPOINT`
+becomes the start command. When the Dockerfile has `COPY` or `ADD`, `Context` (default: the Dockerfile's directory)
+is uploaded honouring `.dockerignore`. `BuildArgs` set `ARG` values and are stored with the template, so pass secrets
+with `WithBuildSecrets`, which `RUN` sees as environment variables. `Credential` names the registry credential to pull
+a private `FROM` image with, as for `FromContainerImage`. Instructions that cannot be translated
+(multi-stage builds, `ADD <url>`, `ONBUILD`, `HEALTHCHECK`, `RUN --mount`) are rejected with their line number;
+`EXPOSE`, `LABEL`, `VOLUME` and `STOPSIGNAL` are ignored with a warning.
+
+JSON preserves the Dockerfile text and any uploaded archive digest. Local paths stay on this machine. After importing a spec that uses `COPY` or `ADD`, use `WithLocalContext` to select a directory or `WithUploadedContext` to attach an archive if the spec has no digest.
+
+```go
+spec := sandbox.NewTemplateSpec().FromDockerfile("./Dockerfile", sandbox.DockerfileOptions{
+	BuildArgs: map[string]string{"NODE_VERSION": "22"},
+})
+tmpl, err := client.CreateTemplate(ctx, sandbox.WithTemplateName("web"), sandbox.WithTemplateSpec(spec))
+if err != nil {
+	log.Fatal(err)
+}
+build, err := client.BuildTemplate(ctx, tmpl.ID,
+	sandbox.WithBuildSecrets(map[string]string{"NPM_TOKEN": token}), sandbox.WithWaitForCompletion(true))
+```
+
 ### SSH
 
 Open an interactive SSH stream to a session over the gateway. `SSHConn`

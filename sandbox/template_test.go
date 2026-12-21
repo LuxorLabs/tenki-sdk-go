@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	sandboxv1 "go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -417,7 +419,7 @@ func TestCreateRejectsConflictingTemplateSpecSource(t *testing.T) {
 		WithImage("acme/app:latest"),
 		FromTemplateSpec("8d995c1c-8e24-4b3a-a8ab-a00316357385"),
 	)
-	if err == nil || !strings.Contains(err.Error(), "only one of image, snapshot, or template spec") {
+	if err == nil || !strings.Contains(err.Error(), "only one of image, container image, snapshot, or template spec") {
 		t.Fatalf("expected source conflict, got %v", err)
 	}
 }
@@ -618,5 +620,105 @@ func TestTemplateSpecUserValidation(t *testing.T) {
 	}
 	if err := NewTemplateSpec().User("2147483647").Validate(); err != nil {
 		t.Fatalf("the largest uid is valid: %v", err)
+	}
+}
+
+func Test_TemplateSpec_validateForSubmission(t *testing.T) {
+	t.Parallel()
+	spec := NewTemplateSpec().FromDockerfile("FROM alpine\nCOPY app /app\n")
+	data, err := spec.ToJSON()
+	require.NoError(t, err)
+	imported, err := TemplateSpecFromJSON(data)
+	require.NoError(t, err)
+	for _, tt := range []struct {
+		name    string
+		spec    TemplateSpec
+		wantErr error
+	}{
+		{"When_the_spec_is_invalid_then_should_reject_it", spec.User("bad user"), ErrTemplateSpecInvalid},
+		{"When_local_context_is_set_then_should_accept_it", spec, nil},
+		{"When_an_archive_is_attached_then_should_accept_it", imported.WithUploadedContext(strings.Repeat("a", 64)), nil},
+		{"When_copy_has_no_context_then_should_require_one", imported, ErrTemplateSpecInvalid},
+		{"When_the_Dockerfile_reads_no_files_then_should_accept_it", NewTemplateSpec().FromDockerfile("FROM alpine\nRUN true\n"), nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, tt.spec.validateForSubmission(), tt.wantErr)
+		})
+	}
+}
+
+func Test_Client_DockerfileContextAfterImport(t *testing.T) {
+	t.Parallel()
+	for _, op := range []string{"COPY", "ADD"} {
+		t.Run("When_"+op+"_loses_its_local_directory_then_should_require_context_before_submission", func(t *testing.T) {
+			t.Parallel()
+			dir := writeContextFiles(t, map[string]string{"app": "hello"})
+			spec := NewTemplateSpec().FromDockerfile("FROM alpine\n"+op+" app /app\n", DockerfileOptions{Context: dir})
+			data, err := spec.ToJSON()
+			require.NoError(t, err)
+			assert.NotContains(t, string(data), dir)
+			restored, err := TemplateSpecFromJSON(data)
+			require.NoError(t, err)
+			require.NoError(t, restored.Validate())
+			h := &contextUploadHandler{stored: map[string][]byte{}}
+			client := newControlTestClient(t, h)
+			created, err := client.CreateTemplate(t.Context(), WithTemplateName("app"), WithTemplateSpec(restored))
+			require.ErrorIs(t, err, ErrTemplateSpecInvalid)
+			require.ErrorContains(t, err, "WithLocalContext")
+			assert.Nil(t, created)
+			updated, err := client.UpdateTemplate(t.Context(), "tpl-1", WithTemplateSpec(restored))
+			require.ErrorIs(t, err, ErrTemplateSpecInvalid)
+			require.ErrorContains(t, err, "WithUploadedContext")
+			assert.Nil(t, updated)
+			assert.Empty(t, h.lookups)
+			assert.Empty(t, h.created)
+			_, err = client.CreateTemplate(t.Context(), WithTemplateName("app"), WithTemplateSpec(restored.WithLocalContext(LocalContext{Dir: dir})))
+			require.NoError(t, err)
+			require.Len(t, h.created, 1)
+			digest := h.created[0].GetBuilderSpec().GetContext().GetSource().GetUpload().GetSha256()
+			assert.Contains(t, h.stored, digest)
+			require.Len(t, h.begun, 1)
+		})
+	}
+}
+
+func Test_Client_UpdateTemplate(t *testing.T) {
+	dir := writeContextFiles(t, map[string]string{"app/index.js": "1"})
+	spec := NewTemplateSpec().FromContainerImage("node:22").Copy("app", "/app").WithLocalContext(LocalContext{Dir: dir})
+	want := &Template{ID: "tpl-1", WorkspaceID: "ws-9", EnvVars: map[string]string{}, Warnings: []SandboxWarning{},
+		Visibility: TemplateVisibilityUnspecified, DefinitionMode: TemplateDefinitionModeUnspecified}
+	for _, tt := range []struct {
+		name       string
+		option     TemplateOption
+		getErr     error
+		wantErr    error
+		want       *Template
+		workspaces []string
+	}{
+		{name: "When_lookup_is_denied_then_should_stop_before_upload", option: WithWorkspaceID("ws-2"),
+			getErr: connect.NewError(connect.CodePermissionDenied, errors.New("denied")), wantErr: ErrPermissionDenied},
+		{name: "When_workspace_is_omitted_then_should_upload_to_template_workspace", want: want, workspaces: []string{"ws-9"}},
+		{name: "When_workspace_differs_then_should_upload_to_template_workspace", option: WithWorkspaceID("ws-2"), want: want, workspaces: []string{"ws-9"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := &contextUploadHandler{stored: map[string][]byte{}}
+			h.getTemplateFn = func(req *connect.Request[sandboxv1.GetTemplateRequest]) (*connect.Response[sandboxv1.GetTemplateResponse], error) {
+				assert.Equal(t, want.ID, req.Msg.TemplateId)
+				if tt.getErr != nil {
+					return nil, tt.getErr
+				}
+				return connect.NewResponse(&sandboxv1.GetTemplateResponse{Template: &sandboxv1.Template{Id: want.ID, WorkspaceId: want.WorkspaceID}}), nil
+			}
+			h.updateTemplateFn = func(req *connect.Request[sandboxv1.UpdateTemplateRequest]) (*connect.Response[sandboxv1.UpdateTemplateResponse], error) {
+				assert.Contains(t, h.stored, req.Msg.GetBuilderSpec().GetContext().GetSource().GetUpload().GetSha256())
+				return connect.NewResponse(&sandboxv1.UpdateTemplateResponse{Template: &sandboxv1.Template{Id: req.Msg.TemplateId, WorkspaceId: want.WorkspaceID}}), nil
+			}
+			client := newControlTestClient(t, h)
+			got, err := client.UpdateTemplate(t.Context(), want.ID, WithTemplateSpec(spec), tt.option)
+			require.ErrorIs(t, err, tt.wantErr)
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.workspaces, h.lookups)
+		})
 	}
 }

@@ -216,6 +216,7 @@ type createConfig struct {
 	name            string
 	snapshotID      string
 	image           string
+	containerImage  *createContainerImage
 	templateSpecID  string
 	setupEnv        map[string]string
 	setupSecrets    map[string]string
@@ -382,6 +383,35 @@ func WithImage[T ImageSource](image T) CreateOption {
 	}
 	return createOptionFunc(func(cfg *createConfig) {
 		cfg.image = ref
+	})
+}
+
+// CreateContainerImageOptions configures WithContainerImage.
+type CreateContainerImageOptions struct {
+	// Credential is the ID of the registry credential to pull a private image
+	// with; empty uses the workspace's credential for the image's registry, if any.
+	Credential string
+	// FailIfNotReady returns a *ContainerImageNotReadyError instead of waiting
+	// while the image is prepared; the create still starts preparing it.
+	FailIfNotReady bool
+	// OnBuildEvent receives the preparation build's events while the create waits for the image.
+	OnBuildEvent TemplateBuildEventHandler
+}
+
+type createContainerImage struct {
+	ref     string
+	options CreateContainerImageOptions
+}
+
+// WithContainerImage creates the session from a container image such as
+// "python:3.12-slim" or "ghcr.io/acme/env:v3". The first create for an image
+// and size waits while Luxor prepares it, even without waiting for readiness;
+// later creates restore it in seconds.
+func WithContainerImage(ref string, opts ...CreateContainerImageOptions) CreateOption {
+	image := &createContainerImage{ref: strings.TrimSpace(ref), options: firstOption(opts)}
+	image.options.Credential = strings.TrimSpace(image.options.Credential)
+	return createOptionFunc(func(cfg *createConfig) {
+		cfg.containerImage = image
 	})
 }
 
@@ -1038,7 +1068,8 @@ func WithWaitForRuntime(wait bool) CreateOption {
 	})
 }
 
-// WithWaitTimeout overrides the readiness wait (default 2h for direct template specs, otherwise 3m).
+// WithWaitTimeout overrides readiness (default 2h for direct template specs, otherwise 3m).
+// A positive override also bounds image preparation across retries (default 1h per build).
 func WithWaitTimeout(timeout time.Duration) CreateOption {
 	return createOptionFunc(func(cfg *createConfig) {
 		cfg.waitTimeout = timeout

@@ -84,6 +84,10 @@ func safeInjectionError(err error, client *Client) error {
 	switch classified := mapped.(type) {
 	case interface{ Unwrap() []error }:
 		return fmt.Errorf("%w: %w", classified.Unwrap()[0], safe)
+	case *ContainerImageNotReadyError:
+		return &ContainerImageNotReadyError{Message: safe.Message(), BuildID: classified.BuildID, err: safe}
+	case *ContainerImageError:
+		return &ContainerImageError{Message: safe.Message(), Code: classified.Code, kind: classified.kind, err: safe}
 	case *GitOperationFailedError:
 		return &GitOperationFailedError{Message: safe.Message(), ExitCode: classified.ExitCode, Retryable: classified.Retryable, Err: safe}
 	case *FileTooLargeError:
