@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -246,27 +247,29 @@ func TestSnapshotReadyPollDelay(t *testing.T) {
 func TestWaitSnapshotReadyPollsTightlyAtFirst(t *testing.T) {
 	t.Parallel()
 
-	var gets atomic.Int32
-	h := &controlHandler{}
-	h.getSnapshotFn = func(*connect.Request[sandboxv1.GetSnapshotRequest]) (*connect.Response[sandboxv1.GetSnapshotResponse], error) {
-		state := sandboxv1.SnapshotState_SNAPSHOT_STATE_CREATING
-		if gets.Add(1) > 3 {
-			state = sandboxv1.SnapshotState_SNAPSHOT_STATE_READY
+	synctest.Test(t, func(t *testing.T) {
+		var gets atomic.Int32
+		h := &controlHandler{}
+		h.getSnapshotFn = func(*connect.Request[sandboxv1.GetSnapshotRequest]) (*connect.Response[sandboxv1.GetSnapshotResponse], error) {
+			state := sandboxv1.SnapshotState_SNAPSHOT_STATE_CREATING
+			if gets.Add(1) > 3 {
+				state = sandboxv1.SnapshotState_SNAPSHOT_STATE_READY
+			}
+			return connect.NewResponse(&sandboxv1.GetSnapshotResponse{Snapshot: &sandboxv1.Snapshot{Id: "snap-001", State: state}}), nil
 		}
-		return connect.NewResponse(&sandboxv1.GetSnapshotResponse{Snapshot: &sandboxv1.Snapshot{Id: "snap-001", State: state}}), nil
-	}
 
-	started := time.Now()
-	if _, err := newControlTestClient(t, h).WaitSnapshotReady(context.Background(), "snap-001", time.Minute); err != nil {
-		t.Fatalf("WaitSnapshotReady: %v", err)
-	}
-	if got := gets.Load(); got != 4 {
-		t.Fatalf("GetSnapshot calls = %d, want 4", got)
-	}
-	// Three polls on the previous 500ms backoff alone took 1.5s.
-	if elapsed := time.Since(started); elapsed >= time.Second {
-		t.Fatalf("WaitSnapshotReady took %s for three polls, want under 1s", elapsed)
-	}
+		started := time.Now()
+		if _, err := newMemoryTestClient(t, h, nil).WaitSnapshotReady(context.Background(), "snap-001", time.Minute); err != nil {
+			t.Fatalf("WaitSnapshotReady: %v", err)
+		}
+		if got := gets.Load(); got != 4 {
+			t.Fatalf("GetSnapshot calls = %d, want 4", got)
+		}
+		// Three polls on the previous 500ms backoff alone took 1.5s.
+		if elapsed := time.Since(started); elapsed != 300*time.Millisecond {
+			t.Fatalf("WaitSnapshotReady took %s for three polls, want 300ms", elapsed)
+		}
+	})
 }
 
 // Not parallel: overrides package-level poll settings.
@@ -275,22 +278,24 @@ func TestSnapshotWaitsFailOnNotFoundAfterTheGrace(t *testing.T) {
 	snapshotNotFoundGrace, snapshotDurablePollInterval = 300*time.Millisecond, 50*time.Millisecond
 	t.Cleanup(func() { snapshotNotFoundGrace, snapshotDurablePollInterval = previousGrace, previousInterval })
 
-	h := &controlHandler{}
-	h.getSnapshotFn, _ = notFoundThenSnapshot(0, nil)
-	client := newControlTestClient(t, h)
+	synctest.Test(t, func(t *testing.T) {
+		h := &controlHandler{}
+		h.getSnapshotFn, _ = notFoundThenSnapshot(0, nil)
+		client := newMemoryTestClient(t, h, nil)
 
-	started := time.Now()
-	_, err := client.WaitSnapshotReady(context.Background(), "snap-missing", time.Minute)
-	if !errors.Is(err, ErrSnapshotNotFound) {
-		t.Fatalf("WaitSnapshotReady error = %v, want ErrSnapshotNotFound", err)
-	}
-	if elapsed := time.Since(started); elapsed < snapshotNotFoundGrace || elapsed > 5*time.Second {
-		t.Fatalf("WaitSnapshotReady failed after %s, want just past the %s grace", elapsed, snapshotNotFoundGrace)
-	}
-	_, err = client.WaitForSnapshotDurable(context.Background(), "snap-missing")
-	if !errors.Is(err, ErrSnapshotNotFound) {
-		t.Fatalf("WaitForSnapshotDurable error = %v, want ErrSnapshotNotFound", err)
-	}
+		started := time.Now()
+		_, err := client.WaitSnapshotReady(context.Background(), "snap-missing", time.Minute)
+		if !errors.Is(err, ErrSnapshotNotFound) {
+			t.Fatalf("WaitSnapshotReady error = %v, want ErrSnapshotNotFound", err)
+		}
+		if elapsed := time.Since(started); elapsed != snapshotNotFoundGrace {
+			t.Fatalf("WaitSnapshotReady failed after %s, want the %s grace", elapsed, snapshotNotFoundGrace)
+		}
+		_, err = client.WaitForSnapshotDurable(context.Background(), "snap-missing")
+		if !errors.Is(err, ErrSnapshotNotFound) {
+			t.Fatalf("WaitForSnapshotDurable error = %v, want ErrSnapshotNotFound", err)
+		}
+	})
 }
 
 // Not parallel: overrides package-level poll settings.

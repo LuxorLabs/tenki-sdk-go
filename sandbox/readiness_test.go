@@ -269,7 +269,7 @@ func TestDataPlaneReadyCancelFuncIsIdempotent(t *testing.T) {
 func TestCredentialRenewalLoopStopsOnTerminalRouteFailure(t *testing.T) {
 	t.Parallel()
 	engine := &readinessEngineHandler{failed: true}
-	client, _ := newReadinessHarness(t, engine, &readinessDataPlaneHandler{}, WithDataPlaneReadyTimeout(50*time.Millisecond))
+	client, _ := newReadinessHarness(t, engine, &readinessDataPlaneHandler{})
 	session := &Session{client: client, ID: "session-1", dataPlaneExpiresAt: time.Now().Add(-time.Second)}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()

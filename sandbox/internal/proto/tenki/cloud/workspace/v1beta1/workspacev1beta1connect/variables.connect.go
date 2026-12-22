@@ -52,6 +52,12 @@ const (
 	// WorkspaceVariablesServiceStartVariableImportProcedure is the fully-qualified name of the
 	// WorkspaceVariablesService's StartVariableImport RPC.
 	WorkspaceVariablesServiceStartVariableImportProcedure = "/tenki.cloud.workspace.v1beta1.WorkspaceVariablesService/StartVariableImport"
+	// WorkspaceVariablesServiceConfirmVariableImportPushProcedure is the fully-qualified name of the
+	// WorkspaceVariablesService's ConfirmVariableImportPush RPC.
+	WorkspaceVariablesServiceConfirmVariableImportPushProcedure = "/tenki.cloud.workspace.v1beta1.WorkspaceVariablesService/ConfirmVariableImportPush"
+	// WorkspaceVariablesServiceCloseVariableImportProcedure is the fully-qualified name of the
+	// WorkspaceVariablesService's CloseVariableImport RPC.
+	WorkspaceVariablesServiceCloseVariableImportProcedure = "/tenki.cloud.workspace.v1beta1.WorkspaceVariablesService/CloseVariableImport"
 	// WorkspaceVariablesServiceGetVariableImportProcedure is the fully-qualified name of the
 	// WorkspaceVariablesService's GetVariableImport RPC.
 	WorkspaceVariablesServiceGetVariableImportProcedure = "/tenki.cloud.workspace.v1beta1.WorkspaceVariablesService/GetVariableImport"
@@ -65,7 +71,13 @@ type WorkspaceVariablesServiceClient interface {
 	GetVariable(context.Context, *connect.Request[v1beta1.GetVariableRequest]) (*connect.Response[v1beta1.GetVariableResponse], error)
 	ListVariables(context.Context, *connect.Request[v1beta1.ListVariablesRequest]) (*connect.Response[v1beta1.ListVariablesResponse], error)
 	DeleteVariable(context.Context, *connect.Request[v1beta1.DeleteVariableRequest]) (*connect.Response[v1beta1.DeleteVariableResponse], error)
+	// Registers an import whose temporary branch holds a workflow that sends the repository's variables back to Luxor.
+	// Luxor pushes the branch unless the client pushes it (client_push).
 	StartVariableImport(context.Context, *connect.Request[v1beta1.StartVariableImportRequest]) (*connect.Response[v1beta1.StartVariableImportResponse], error)
+	// Reports that the client pushed the import's commit; Luxor accepts the workflow's variables only after it.
+	ConfirmVariableImportPush(context.Context, *connect.Request[v1beta1.ConfirmVariableImportPushRequest]) (*connect.Response[v1beta1.ConfirmVariableImportPushResponse], error)
+	// Records how the client left the branch; a pending import is canceled.
+	CloseVariableImport(context.Context, *connect.Request[v1beta1.CloseVariableImportRequest]) (*connect.Response[v1beta1.CloseVariableImportResponse], error)
 	GetVariableImport(context.Context, *connect.Request[v1beta1.GetVariableImportRequest]) (*connect.Response[v1beta1.GetVariableImportResponse], error)
 }
 
@@ -117,6 +129,18 @@ func NewWorkspaceVariablesServiceClient(httpClient connect.HTTPClient, baseURL s
 			connect.WithSchema(workspaceVariablesServiceMethods.ByName("StartVariableImport")),
 			connect.WithClientOptions(opts...),
 		),
+		confirmVariableImportPush: connect.NewClient[v1beta1.ConfirmVariableImportPushRequest, v1beta1.ConfirmVariableImportPushResponse](
+			httpClient,
+			baseURL+WorkspaceVariablesServiceConfirmVariableImportPushProcedure,
+			connect.WithSchema(workspaceVariablesServiceMethods.ByName("ConfirmVariableImportPush")),
+			connect.WithClientOptions(opts...),
+		),
+		closeVariableImport: connect.NewClient[v1beta1.CloseVariableImportRequest, v1beta1.CloseVariableImportResponse](
+			httpClient,
+			baseURL+WorkspaceVariablesServiceCloseVariableImportProcedure,
+			connect.WithSchema(workspaceVariablesServiceMethods.ByName("CloseVariableImport")),
+			connect.WithClientOptions(opts...),
+		),
 		getVariableImport: connect.NewClient[v1beta1.GetVariableImportRequest, v1beta1.GetVariableImportResponse](
 			httpClient,
 			baseURL+WorkspaceVariablesServiceGetVariableImportProcedure,
@@ -128,13 +152,15 @@ func NewWorkspaceVariablesServiceClient(httpClient connect.HTTPClient, baseURL s
 
 // workspaceVariablesServiceClient implements WorkspaceVariablesServiceClient.
 type workspaceVariablesServiceClient struct {
-	createVariable      *connect.Client[v1beta1.CreateVariableRequest, v1beta1.CreateVariableResponse]
-	updateVariable      *connect.Client[v1beta1.UpdateVariableRequest, v1beta1.UpdateVariableResponse]
-	getVariable         *connect.Client[v1beta1.GetVariableRequest, v1beta1.GetVariableResponse]
-	listVariables       *connect.Client[v1beta1.ListVariablesRequest, v1beta1.ListVariablesResponse]
-	deleteVariable      *connect.Client[v1beta1.DeleteVariableRequest, v1beta1.DeleteVariableResponse]
-	startVariableImport *connect.Client[v1beta1.StartVariableImportRequest, v1beta1.StartVariableImportResponse]
-	getVariableImport   *connect.Client[v1beta1.GetVariableImportRequest, v1beta1.GetVariableImportResponse]
+	createVariable            *connect.Client[v1beta1.CreateVariableRequest, v1beta1.CreateVariableResponse]
+	updateVariable            *connect.Client[v1beta1.UpdateVariableRequest, v1beta1.UpdateVariableResponse]
+	getVariable               *connect.Client[v1beta1.GetVariableRequest, v1beta1.GetVariableResponse]
+	listVariables             *connect.Client[v1beta1.ListVariablesRequest, v1beta1.ListVariablesResponse]
+	deleteVariable            *connect.Client[v1beta1.DeleteVariableRequest, v1beta1.DeleteVariableResponse]
+	startVariableImport       *connect.Client[v1beta1.StartVariableImportRequest, v1beta1.StartVariableImportResponse]
+	confirmVariableImportPush *connect.Client[v1beta1.ConfirmVariableImportPushRequest, v1beta1.ConfirmVariableImportPushResponse]
+	closeVariableImport       *connect.Client[v1beta1.CloseVariableImportRequest, v1beta1.CloseVariableImportResponse]
+	getVariableImport         *connect.Client[v1beta1.GetVariableImportRequest, v1beta1.GetVariableImportResponse]
 }
 
 // CreateVariable calls tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.CreateVariable.
@@ -168,6 +194,18 @@ func (c *workspaceVariablesServiceClient) StartVariableImport(ctx context.Contex
 	return c.startVariableImport.CallUnary(ctx, req)
 }
 
+// ConfirmVariableImportPush calls
+// tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.ConfirmVariableImportPush.
+func (c *workspaceVariablesServiceClient) ConfirmVariableImportPush(ctx context.Context, req *connect.Request[v1beta1.ConfirmVariableImportPushRequest]) (*connect.Response[v1beta1.ConfirmVariableImportPushResponse], error) {
+	return c.confirmVariableImportPush.CallUnary(ctx, req)
+}
+
+// CloseVariableImport calls
+// tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.CloseVariableImport.
+func (c *workspaceVariablesServiceClient) CloseVariableImport(ctx context.Context, req *connect.Request[v1beta1.CloseVariableImportRequest]) (*connect.Response[v1beta1.CloseVariableImportResponse], error) {
+	return c.closeVariableImport.CallUnary(ctx, req)
+}
+
 // GetVariableImport calls
 // tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.GetVariableImport.
 func (c *workspaceVariablesServiceClient) GetVariableImport(ctx context.Context, req *connect.Request[v1beta1.GetVariableImportRequest]) (*connect.Response[v1beta1.GetVariableImportResponse], error) {
@@ -182,7 +220,13 @@ type WorkspaceVariablesServiceHandler interface {
 	GetVariable(context.Context, *connect.Request[v1beta1.GetVariableRequest]) (*connect.Response[v1beta1.GetVariableResponse], error)
 	ListVariables(context.Context, *connect.Request[v1beta1.ListVariablesRequest]) (*connect.Response[v1beta1.ListVariablesResponse], error)
 	DeleteVariable(context.Context, *connect.Request[v1beta1.DeleteVariableRequest]) (*connect.Response[v1beta1.DeleteVariableResponse], error)
+	// Registers an import whose temporary branch holds a workflow that sends the repository's variables back to Luxor.
+	// Luxor pushes the branch unless the client pushes it (client_push).
 	StartVariableImport(context.Context, *connect.Request[v1beta1.StartVariableImportRequest]) (*connect.Response[v1beta1.StartVariableImportResponse], error)
+	// Reports that the client pushed the import's commit; Luxor accepts the workflow's variables only after it.
+	ConfirmVariableImportPush(context.Context, *connect.Request[v1beta1.ConfirmVariableImportPushRequest]) (*connect.Response[v1beta1.ConfirmVariableImportPushResponse], error)
+	// Records how the client left the branch; a pending import is canceled.
+	CloseVariableImport(context.Context, *connect.Request[v1beta1.CloseVariableImportRequest]) (*connect.Response[v1beta1.CloseVariableImportResponse], error)
 	GetVariableImport(context.Context, *connect.Request[v1beta1.GetVariableImportRequest]) (*connect.Response[v1beta1.GetVariableImportResponse], error)
 }
 
@@ -229,6 +273,18 @@ func NewWorkspaceVariablesServiceHandler(svc WorkspaceVariablesServiceHandler, o
 		connect.WithSchema(workspaceVariablesServiceMethods.ByName("StartVariableImport")),
 		connect.WithHandlerOptions(opts...),
 	)
+	workspaceVariablesServiceConfirmVariableImportPushHandler := connect.NewUnaryHandler(
+		WorkspaceVariablesServiceConfirmVariableImportPushProcedure,
+		svc.ConfirmVariableImportPush,
+		connect.WithSchema(workspaceVariablesServiceMethods.ByName("ConfirmVariableImportPush")),
+		connect.WithHandlerOptions(opts...),
+	)
+	workspaceVariablesServiceCloseVariableImportHandler := connect.NewUnaryHandler(
+		WorkspaceVariablesServiceCloseVariableImportProcedure,
+		svc.CloseVariableImport,
+		connect.WithSchema(workspaceVariablesServiceMethods.ByName("CloseVariableImport")),
+		connect.WithHandlerOptions(opts...),
+	)
 	workspaceVariablesServiceGetVariableImportHandler := connect.NewUnaryHandler(
 		WorkspaceVariablesServiceGetVariableImportProcedure,
 		svc.GetVariableImport,
@@ -249,6 +305,10 @@ func NewWorkspaceVariablesServiceHandler(svc WorkspaceVariablesServiceHandler, o
 			workspaceVariablesServiceDeleteVariableHandler.ServeHTTP(w, r)
 		case WorkspaceVariablesServiceStartVariableImportProcedure:
 			workspaceVariablesServiceStartVariableImportHandler.ServeHTTP(w, r)
+		case WorkspaceVariablesServiceConfirmVariableImportPushProcedure:
+			workspaceVariablesServiceConfirmVariableImportPushHandler.ServeHTTP(w, r)
+		case WorkspaceVariablesServiceCloseVariableImportProcedure:
+			workspaceVariablesServiceCloseVariableImportHandler.ServeHTTP(w, r)
 		case WorkspaceVariablesServiceGetVariableImportProcedure:
 			workspaceVariablesServiceGetVariableImportHandler.ServeHTTP(w, r)
 		default:
@@ -282,6 +342,14 @@ func (UnimplementedWorkspaceVariablesServiceHandler) DeleteVariable(context.Cont
 
 func (UnimplementedWorkspaceVariablesServiceHandler) StartVariableImport(context.Context, *connect.Request[v1beta1.StartVariableImportRequest]) (*connect.Response[v1beta1.StartVariableImportResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.StartVariableImport is not implemented"))
+}
+
+func (UnimplementedWorkspaceVariablesServiceHandler) ConfirmVariableImportPush(context.Context, *connect.Request[v1beta1.ConfirmVariableImportPushRequest]) (*connect.Response[v1beta1.ConfirmVariableImportPushResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.ConfirmVariableImportPush is not implemented"))
+}
+
+func (UnimplementedWorkspaceVariablesServiceHandler) CloseVariableImport(context.Context, *connect.Request[v1beta1.CloseVariableImportRequest]) (*connect.Response[v1beta1.CloseVariableImportResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.cloud.workspace.v1beta1.WorkspaceVariablesService.CloseVariableImport is not implemented"))
 }
 
 func (UnimplementedWorkspaceVariablesServiceHandler) GetVariableImport(context.Context, *connect.Request[v1beta1.GetVariableImportRequest]) (*connect.Response[v1beta1.GetVariableImportResponse], error) {

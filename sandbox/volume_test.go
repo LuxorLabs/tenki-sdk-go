@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -422,43 +423,45 @@ func TestDetachVolumeForce(t *testing.T) {
 func TestDetachVolumeWaitsPastSyncPending(t *testing.T) {
 	t.Parallel()
 
-	h := &controlHandler{}
-	h.detachVolumeFn = func(req *connect.Request[sandboxv1.DetachVolumeRequest]) (*connect.Response[sandboxv1.DetachVolumeResponse], error) {
-		return connect.NewResponse(&sandboxv1.DetachVolumeResponse{}), nil
-	}
-	var polls int
-	h.getSessionFn = func(req *connect.Request[sandboxv1.GetSessionRequest]) (*connect.Response[sandboxv1.GetSessionResponse], error) {
-		polls++
-		state := "SYNC_PENDING"
-		if polls > 1 {
-			state = "DETACHED"
+	synctest.Test(t, func(t *testing.T) {
+		h := &controlHandler{}
+		h.detachVolumeFn = func(req *connect.Request[sandboxv1.DetachVolumeRequest]) (*connect.Response[sandboxv1.DetachVolumeResponse], error) {
+			return connect.NewResponse(&sandboxv1.DetachVolumeResponse{}), nil
 		}
-		return connect.NewResponse(&sandboxv1.GetSessionResponse{
-			Session: &sandboxv1.SandboxSession{
-				Id: "session-1",
-				VolumeAttachments: []*sandboxv1.VolumeAttachment{
-					{VolumeId: "vol-001", State: "DETACHED"},
-					{VolumeId: "vol-001", State: state},
+		var polls int
+		h.getSessionFn = func(req *connect.Request[sandboxv1.GetSessionRequest]) (*connect.Response[sandboxv1.GetSessionResponse], error) {
+			polls++
+			state := "SYNC_PENDING"
+			if polls > 1 {
+				state = "DETACHED"
+			}
+			return connect.NewResponse(&sandboxv1.GetSessionResponse{
+				Session: &sandboxv1.SandboxSession{
+					Id: "session-1",
+					VolumeAttachments: []*sandboxv1.VolumeAttachment{
+						{VolumeId: "vol-001", State: "DETACHED"},
+						{VolumeId: "vol-001", State: state},
+					},
 				},
+			}), nil
+		}
+
+		client := newMemoryTestClient(t, h, nil)
+		session := &Session{
+			client: client,
+			ID:     "session-1",
+			VolumeMounts: []VolumeMount{
+				{VolumeID: "vol-001", MountPath: "/data"},
 			},
-		}), nil
-	}
+		}
 
-	client := newControlTestClient(t, h)
-	session := &Session{
-		client: client,
-		ID:     "session-1",
-		VolumeMounts: []VolumeMount{
-			{VolumeID: "vol-001", MountPath: "/data"},
-		},
-	}
-
-	if err := session.DetachVolume(context.Background(), "vol-001"); err != nil {
-		t.Fatalf("DetachVolume sync_pending: %v", err)
-	}
-	if polls < 2 {
-		t.Fatalf("expected detach wait to poll past sync_pending")
-	}
+		if err := session.DetachVolume(context.Background(), "vol-001"); err != nil {
+			t.Fatalf("DetachVolume sync_pending: %v", err)
+		}
+		if polls < 2 {
+			t.Fatalf("expected detach wait to poll past sync_pending")
+		}
+	})
 }
 
 func TestDetachVolumeNoWait(t *testing.T) {
@@ -615,24 +618,26 @@ func TestGetVolumeActiveAttachments(t *testing.T) {
 func TestDeleteVolumeRetriesOnSyncPending(t *testing.T) {
 	t.Parallel()
 
-	var calls int
-	h := &controlHandler{}
-	h.deleteVolumeFn = func(_ *connect.Request[sandboxv1.DeleteVolumeRequest]) (*connect.Response[sandboxv1.DeleteVolumeResponse], error) {
-		calls++
-		if calls < 3 {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("volume sync pending"))
+	synctest.Test(t, func(t *testing.T) {
+		var calls int
+		h := &controlHandler{}
+		h.deleteVolumeFn = func(_ *connect.Request[sandboxv1.DeleteVolumeRequest]) (*connect.Response[sandboxv1.DeleteVolumeResponse], error) {
+			calls++
+			if calls < 3 {
+				return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("volume sync pending"))
+			}
+			return connect.NewResponse(&sandboxv1.DeleteVolumeResponse{}), nil
 		}
-		return connect.NewResponse(&sandboxv1.DeleteVolumeResponse{}), nil
-	}
 
-	client := newControlTestClient(t, h)
-	err := client.DeleteVolume(context.Background(), "vol-001")
-	if err != nil {
-		t.Fatalf("DeleteVolume expected success after retries, got: %v", err)
-	}
-	if calls != 3 {
-		t.Fatalf("expected 3 calls (2 sync_pending + 1 success), got %d", calls)
-	}
+		client := newMemoryTestClient(t, h, nil)
+		err := client.DeleteVolume(context.Background(), "vol-001")
+		if err != nil {
+			t.Fatalf("DeleteVolume expected success after retries, got: %v", err)
+		}
+		if calls != 3 {
+			t.Fatalf("expected 3 calls (2 sync_pending + 1 success), got %d", calls)
+		}
+	})
 }
 
 func TestDeleteVolumeSyncPendingContextCancelled(t *testing.T) {

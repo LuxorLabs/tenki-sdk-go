@@ -247,6 +247,7 @@ func TestLateRenewalDoesNotRearmAClosedSession(t *testing.T) {
 
 	_, endpointA := newReproNode(t, "A", nil)
 
+	renewalHeld := make(chan struct{}, 1)
 	closeReturned := make(chan struct{})
 	engine := &reproEngine{
 		sessionID: "session-repro",
@@ -254,6 +255,10 @@ func TestLateRenewalDoesNotRearmAClosedSession(t *testing.T) {
 			{endpoint: endpointA, credential: "cred-renewed", expiresIn: time.Hour},
 		},
 		beforeCredential: func(int) {
+			select {
+			case renewalHeld <- struct{}{}:
+			default:
+			}
 			// Hold the renewal open until Close() has fully returned.
 			<-closeReturned
 		},
@@ -267,17 +272,13 @@ func TestLateRenewalDoesNotRearmAClosedSession(t *testing.T) {
 		_ = session.renewDataPlaneCredential(context.Background())
 	}()
 
-	// Give the renewal time to reach the engine and block there.
-	time.Sleep(100 * time.Millisecond)
+	<-renewalHeld
 
 	if err := session.Close(context.Background()); err != nil {
 		t.Fatalf("close: %v", err)
 	}
 	close(closeReturned)
 	<-renewDone
-
-	// Let the late response land.
-	time.Sleep(100 * time.Millisecond)
 
 	session.dataPlaneMu.RLock()
 	renewalAlive := session.renewalCancel != nil

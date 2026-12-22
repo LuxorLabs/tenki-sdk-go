@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -108,75 +109,77 @@ func newGatedKillServer(t *testing.T, handler *gatedKillHandler) string {
 func TestRunHandleKillSendsSigkillWithoutWaitingForExit(t *testing.T) {
 	t.Parallel()
 
-	handler := &gatedKillHandler{
-		signalSeen:  make(chan struct{}),
-		releaseExit: make(chan struct{}),
-	}
-	client := newControlTestClient(t, &controlHandler{})
-	session := newStreamTestSession(client, newGatedKillServer(t, handler))
-	// Always unblock the handler, even if an assertion below fails first —
-	// otherwise its goroutine stays parked on releaseExit for the rest of the
-	// test binary's life. Registered after the gated server so LIFO cleanup
-	// order releases the handler before that server is closed.
-	t.Cleanup(handler.release)
-
-	proc, err := session.Command([]string{"sleep", "3600"}).Stream(context.Background())
-	if err != nil {
-		t.Fatalf("Stream: %v", err)
-	}
-	// Stream starts a pumpStdin goroutine that blocks on the stdin pipe until it
-	// is closed; without this it leaks for the life of the test binary.
-	defer func() { _ = proc.Stdin.Close() }()
-	if proc.PID != 4242 {
-		t.Fatalf("PID = %d, want 4242", proc.PID)
-	}
-
-	if err := proc.Kill(); err != nil {
-		t.Fatalf("Kill: %v", err)
-	}
-
-	select {
-	case <-handler.signalSeen:
-	case <-time.After(5 * time.Second):
-		t.Fatal("guest never received the signal frame")
-	}
-	handler.mu.Lock()
-	signals := append([]sandboxv1.RunSignal_Sig(nil), handler.signals...)
-	handler.mu.Unlock()
-	if len(signals) != 1 || signals[0] != sandboxv1.RunSignal_SIG_KILL {
-		t.Fatalf("signals = %#v, want [SIG_KILL]", signals)
-	}
-
-	// Kill() has already returned while the exit frame is still gated, so the
-	// process is provably still running at this point.
-	waitDone := make(chan *Result, 1)
-	go func() {
-		res, waitErr := proc.Wait()
-		if waitErr != nil {
-			t.Errorf("Wait: %v", waitErr)
-			close(waitDone)
-			return
+	synctest.Test(t, func(t *testing.T) {
+		handler := &gatedKillHandler{
+			signalSeen:  make(chan struct{}),
+			releaseExit: make(chan struct{}),
 		}
-		waitDone <- res
-	}()
-	select {
-	case <-waitDone:
-		t.Fatal("Wait returned before the guest reported exit")
-	case <-time.After(150 * time.Millisecond):
-	}
+		session := newStreamTestSession(newMemoryTestClient(t, &controlHandler{}, handler), memoryTestOrigin)
+		t.Cleanup(session.Release)
+		// Always unblock the handler, even if an assertion below fails first —
+		// otherwise its goroutine stays parked on releaseExit for the rest of the
+		// test binary's life. Registered after the in-memory server so LIFO cleanup
+		// order releases the handler before that server is closed.
+		t.Cleanup(handler.release)
 
-	handler.release()
-	select {
-	case res := <-waitDone:
-		if res == nil {
-			t.Fatal("Wait failed")
+		proc, err := session.Command([]string{"sleep", "3600"}).Stream(context.Background())
+		if err != nil {
+			t.Fatalf("Stream: %v", err)
 		}
-		if res.ExitCode != -1 || res.Status != CommandStatusFailed {
-			t.Fatalf("exit = %d status = %s, want -1 FAILED", res.ExitCode, res.Status)
+		// Stream starts a pumpStdin goroutine that blocks on the stdin pipe until it
+		// is closed; without this it leaks for the life of the test binary.
+		defer func() { _ = proc.Stdin.Close() }()
+		if proc.PID != 4242 {
+			t.Fatalf("PID = %d, want 4242", proc.PID)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Wait did not return after the guest reported exit")
-	}
+
+		if err := proc.Kill(); err != nil {
+			t.Fatalf("Kill: %v", err)
+		}
+
+		select {
+		case <-handler.signalSeen:
+		case <-time.After(5 * time.Second):
+			t.Fatal("guest never received the signal frame")
+		}
+		handler.mu.Lock()
+		signals := append([]sandboxv1.RunSignal_Sig(nil), handler.signals...)
+		handler.mu.Unlock()
+		if len(signals) != 1 || signals[0] != sandboxv1.RunSignal_SIG_KILL {
+			t.Fatalf("signals = %#v, want [SIG_KILL]", signals)
+		}
+
+		// Kill() has already returned while the exit frame is still gated, so the
+		// process is provably still running at this point.
+		waitDone := make(chan *Result, 1)
+		go func() {
+			res, waitErr := proc.Wait()
+			if waitErr != nil {
+				t.Errorf("Wait: %v", waitErr)
+				close(waitDone)
+				return
+			}
+			waitDone <- res
+		}()
+		select {
+		case <-waitDone:
+			t.Fatal("Wait returned before the guest reported exit")
+		case <-time.After(150 * time.Millisecond):
+		}
+
+		handler.release()
+		select {
+		case res := <-waitDone:
+			if res == nil {
+				t.Fatal("Wait failed")
+			}
+			if res.ExitCode != -1 || res.Status != CommandStatusFailed {
+				t.Fatalf("exit = %d status = %s, want -1 FAILED", res.ExitCode, res.Status)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Wait did not return after the guest reported exit")
+		}
+	})
 }
 
 // Killing an already-exited process is best-effort: Kill() usually reports the

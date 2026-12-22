@@ -3,10 +3,9 @@ package sandbox
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -32,23 +31,7 @@ func (h *fixedErrCredentialEngine) CreateSessionCredential(
 func newRenewalLoopTestSession(t *testing.T, mintErr error) (*Session, *fixedErrCredentialEngine) {
 	t.Helper()
 	engine := &fixedErrCredentialEngine{err: mintErr}
-	mux := http.NewServeMux()
-	path, handler := sandboxv1connect.NewSandboxServiceHandler(engine)
-	mux.Handle(path, handler)
-	server := httptest.NewUnstartedServer(mux)
-	server.Config.Protocols = new(http.Protocols)
-	server.Config.Protocols.SetHTTP1(true)
-	server.Config.Protocols.SetUnencryptedHTTP2(true)
-	server.Start()
-	t.Cleanup(server.Close)
-
-	client, err := New(WithAuthToken("tk_test"), WithBaseURL(server.URL))
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-
-	session := &Session{client: client, ID: "session-1"}
+	session := &Session{client: newMemoryTestClient(t, engine, nil), ID: "session-1"}
 	// Near-future expiry so the first renewal fires within ~10ms.
 	session.dataPlaneExpiresAt = time.Now().Add(20 * time.Millisecond)
 	return session, engine
@@ -73,17 +56,22 @@ func TestCredentialRenewalLoopStopsOnFatalError(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			session, engine := newRenewalLoopTestSession(t, tc.err)
-			done := make(chan struct{})
-			go func() {
-				session.credentialRenewalLoop(context.Background())
-				close(done)
-			}()
-			select {
-			case <-done:
-			case <-time.After(2 * time.Second):
-				t.Fatalf("renewal loop did not stop on fatal error (calls=%d)", engine.calls.Load())
-			}
+			synctest.Test(t, func(t *testing.T) {
+				session, engine := newRenewalLoopTestSession(t, tc.err)
+				// Cancel on the way out so a loop that ignores the fatal error cannot keep the bubble alive.
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				done := make(chan struct{})
+				go func() {
+					session.credentialRenewalLoop(ctx)
+					close(done)
+				}()
+				select {
+				case <-done:
+				case <-time.After(2 * time.Second):
+					t.Fatalf("renewal loop did not stop on fatal error (calls=%d)", engine.calls.Load())
+				}
+			})
 		})
 	}
 }
@@ -103,27 +91,29 @@ func TestCredentialRenewalLoopRetriesTransientError(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			session, _ := newRenewalLoopTestSession(t, tc.err)
-			ctx, cancel := context.WithCancel(context.Background())
-			done := make(chan struct{})
-			go func() {
-				session.credentialRenewalLoop(ctx)
-				close(done)
-			}()
-			// Still running after a window — a transient error is not fatal.
-			select {
-			case <-done:
+			synctest.Test(t, func(t *testing.T) {
+				session, _ := newRenewalLoopTestSession(t, tc.err)
+				ctx, cancel := context.WithCancel(context.Background())
+				done := make(chan struct{})
+				go func() {
+					session.credentialRenewalLoop(ctx)
+					close(done)
+				}()
+				// Still running after a window — a transient error is not fatal.
+				select {
+				case <-done:
+					cancel()
+					t.Fatal("renewal loop stopped on a transient error")
+				case <-time.After(400 * time.Millisecond):
+				}
+				// And it must unwind promptly once cancelled.
 				cancel()
-				t.Fatal("renewal loop stopped on a transient error")
-			case <-time.After(400 * time.Millisecond):
-			}
-			// And it must unwind promptly once cancelled.
-			cancel()
-			select {
-			case <-done:
-			case <-time.After(2 * time.Second):
-				t.Fatal("renewal loop did not stop on context cancel")
-			}
+				select {
+				case <-done:
+				case <-time.After(2 * time.Second):
+					t.Fatal("renewal loop did not stop on context cancel")
+				}
+			})
 		})
 	}
 }

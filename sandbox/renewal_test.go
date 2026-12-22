@@ -3,10 +3,9 @@ package sandbox
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -24,7 +23,7 @@ func (h *renewalSandboxHandler) CreateSessionCredential(
 	_ context.Context,
 	req *connect.Request[sandboxv1.CreateSessionCredentialRequest],
 ) (*connect.Response[sandboxv1.CreateSessionCredentialResponse], error) {
-	if got := req.Header().Get(headerAuthorization); got != "Bearer tk_test" {
+	if got := req.Header().Get(headerAuthorization); got != "Bearer tk_test_api_key" {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing original auth"))
 	}
 	n := h.calls.Add(1)
@@ -71,46 +70,25 @@ func (h *renewalDataPlaneHandler) Run(
 func TestRenewalContinuityAcrossPausedMintRejection(t *testing.T) {
 	t.Parallel()
 
-	engine := &renewalSandboxHandler{}
-	mux := http.NewServeMux()
-	servicePath, serviceHandler := sandboxv1connect.NewSandboxServiceHandler(engine)
-	mux.Handle(servicePath, serviceHandler)
-	dataPath, dataHandler := sandboxv1connect.NewSandboxSessionDataPlaneServiceHandler(&renewalDataPlaneHandler{})
-	mux.Handle(dataPath, dataHandler)
+	synctest.Test(t, func(t *testing.T) {
+		engine := &renewalSandboxHandler{}
+		client := newMemoryTestClient(t, engine, &renewalDataPlaneHandler{})
 
-	server := httptest.NewUnstartedServer(mux)
-
-	server.Config.Protocols = new(http.Protocols)
-
-	server.Config.Protocols.SetHTTP1(true)
-
-	server.Config.Protocols.SetUnencryptedHTTP2(true)
-
-	server.Start()
-	t.Cleanup(server.Close)
-
-	client, err := New(WithAuthToken("tk_test"), WithBaseURL(server.URL))
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
-	t.Cleanup(func() { _ = client.Close() })
-
-	session := &Session{client: client, ID: "session-1"}
-	session.configureDataPlane(server.URL, testSessionCredential("initial", time.Now().Add(60*time.Millisecond)), false)
-	result, err := session.Command([]string{"echo"}).Exec(context.Background())
-	if err != nil {
-		t.Fatalf("exec: %v", err)
-	}
-	if got := string(result.Stdout); got != "xxxxx" {
-		t.Fatalf("stdout got %q", got)
-	}
-	deadline := time.Now().Add(time.Second)
-	for engine.calls.Load() < 3 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if got := engine.calls.Load(); got < 3 {
-		t.Fatalf("renewals got %d, want >=3", got)
-	}
+		session := &Session{client: client, ID: "session-1"}
+		session.configureDataPlane(memoryTestOrigin, testSessionCredential("initial", time.Now().Add(60*time.Millisecond)), false)
+		t.Cleanup(session.Release)
+		result, err := session.Command([]string{"echo"}).Exec(context.Background())
+		if err != nil {
+			t.Fatalf("exec: %v", err)
+		}
+		if got := string(result.Stdout); got != "xxxxx" {
+			t.Fatalf("stdout got %q", got)
+		}
+		synctest.Wait()
+		if got := engine.calls.Load(); got < 3 {
+			t.Fatalf("renewals got %d, want >=3", got)
+		}
+	})
 }
 
 func testSessionCredential(value string, expiresAt time.Time) *sandboxv1.SessionCredential {

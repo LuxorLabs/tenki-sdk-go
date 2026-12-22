@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	sandboxv1 "go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1"
@@ -21,36 +22,38 @@ func newWaitPausedSession(client *Client) *Session {
 func TestWaitPausedReachesPaused(t *testing.T) {
 	t.Parallel()
 
-	handler := &waitResumedHandler{states: []sandboxv1.SessionState{
-		sandboxv1.SessionState_SESSION_STATE_PAUSING,
-		sandboxv1.SessionState_SESSION_STATE_PAUSED,
-	}}
-	server, client := newWaitSessionTestServer(t, handler)
-	defer server.Close()
+	synctest.Test(t, func(t *testing.T) {
+		handler := &waitResumedHandler{states: []sandboxv1.SessionState{
+			sandboxv1.SessionState_SESSION_STATE_PAUSING,
+			sandboxv1.SessionState_SESSION_STATE_PAUSED,
+		}}
+		client := newMemoryTestClient(t, handler, nil)
 
-	session := newWaitPausedSession(client)
-	if err := session.WaitPaused(context.Background(), time.Second); err != nil {
-		t.Fatalf("WaitPaused: %v", err)
-	}
-	if session.State != SessionStatePaused {
-		t.Fatalf("state = %s, want %s", session.State, SessionStatePaused)
-	}
+		session := newWaitPausedSession(client)
+		if err := session.WaitPaused(context.Background(), time.Second); err != nil {
+			t.Fatalf("WaitPaused: %v", err)
+		}
+		if session.State != SessionStatePaused {
+			t.Fatalf("state = %s, want %s", session.State, SessionStatePaused)
+		}
+	})
 }
 
 func TestWaitPausedReturnsTypedFailureOnRollback(t *testing.T) {
 	t.Parallel()
 
-	handler := &waitResumedHandler{states: []sandboxv1.SessionState{
-		sandboxv1.SessionState_SESSION_STATE_PAUSING,
-		sandboxv1.SessionState_SESSION_STATE_RUNNING,
-	}}
-	server, client := newWaitSessionTestServer(t, handler)
-	defer server.Close()
+	synctest.Test(t, func(t *testing.T) {
+		handler := &waitResumedHandler{states: []sandboxv1.SessionState{
+			sandboxv1.SessionState_SESSION_STATE_PAUSING,
+			sandboxv1.SessionState_SESSION_STATE_RUNNING,
+		}}
+		client := newMemoryTestClient(t, handler, nil)
 
-	err := newWaitPausedSession(client).WaitPaused(context.Background(), time.Second)
-	if !errors.Is(err, ErrPauseFailed) {
-		t.Fatalf("WaitPaused error = %v, want ErrPauseFailed", err)
-	}
+		err := newWaitPausedSession(client).WaitPaused(context.Background(), time.Second)
+		if !errors.Is(err, ErrPauseFailed) {
+			t.Fatalf("WaitPaused error = %v, want ErrPauseFailed", err)
+		}
+	})
 }
 
 func TestWaitPausedNonPositiveTimeoutWaitsForContext(t *testing.T) {

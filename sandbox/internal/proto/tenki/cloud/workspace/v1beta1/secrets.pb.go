@@ -191,6 +191,8 @@ const (
 	SecretImportState_SECRET_IMPORT_STATE_FAILED SecretImportState = 3
 	// The workflow did not report before the import expired.
 	SecretImportState_SECRET_IMPORT_STATE_EXPIRED SecretImportState = 4
+	// The client closed the import before the workflow reported, so its workflow can no longer send secrets.
+	SecretImportState_SECRET_IMPORT_STATE_CANCELLED SecretImportState = 5
 )
 
 // Enum value maps for SecretImportState.
@@ -201,6 +203,7 @@ var (
 		2: "SECRET_IMPORT_STATE_SUCCEEDED",
 		3: "SECRET_IMPORT_STATE_FAILED",
 		4: "SECRET_IMPORT_STATE_EXPIRED",
+		5: "SECRET_IMPORT_STATE_CANCELLED",
 	}
 	SecretImportState_value = map[string]int32{
 		"SECRET_IMPORT_STATE_UNSPECIFIED": 0,
@@ -208,6 +211,7 @@ var (
 		"SECRET_IMPORT_STATE_SUCCEEDED":   2,
 		"SECRET_IMPORT_STATE_FAILED":      3,
 		"SECRET_IMPORT_STATE_EXPIRED":     4,
+		"SECRET_IMPORT_STATE_CANCELLED":   5,
 	}
 )
 
@@ -1262,8 +1266,10 @@ type SecretImport struct {
 	RunConclusion string `protobuf:"bytes,16,opt,name=run_conclusion,json=runConclusion,proto3" json:"run_conclusion,omitempty"`
 	// GitHub could not list the repository's environments, so environments is empty even if it has some.
 	EnvironmentsUnknown bool `protobuf:"varint,17,opt,name=environments_unknown,json=environmentsUnknown,proto3" json:"environments_unknown,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Set when the client pushes the branch itself; Luxor then never pushes to the repository.
+	Push          *GithubImportPush `protobuf:"bytes,18,opt,name=push,proto3" json:"push,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SecretImport) Reset() {
@@ -1415,6 +1421,13 @@ func (x *SecretImport) GetEnvironmentsUnknown() bool {
 	return false
 }
 
+func (x *SecretImport) GetPush() *GithubImportPush {
+	if x != nil {
+		return x.Push
+	}
+	return nil
+}
+
 type SkippedSecret struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -1482,7 +1495,10 @@ type StartSecretImportRequest struct {
 	// Full name (owner/name) of a GitHub repository the Tenki App is installed on.
 	Repository string `protobuf:"bytes,2,opt,name=repository,proto3" json:"repository,omitempty"`
 	// Overwrites repository secrets that already exist, restoring revoked ones, instead of skipping them.
-	Overwrite     bool `protobuf:"varint,3,opt,name=overwrite,proto3" json:"overwrite,omitempty"`
+	Overwrite bool `protobuf:"varint,3,opt,name=overwrite,proto3" json:"overwrite,omitempty"`
+	// The client pushes the branch itself with the user's Git credentials, as SecretImport.push describes.
+	// Without it, Luxor pushes the branch, which only installations of the legacy Luxor GitHub App allow.
+	ClientPush    bool `protobuf:"varint,4,opt,name=client_push,json=clientPush,proto3" json:"client_push,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1538,6 +1554,13 @@ func (x *StartSecretImportRequest) GetOverwrite() bool {
 	return false
 }
 
+func (x *StartSecretImportRequest) GetClientPush() bool {
+	if x != nil {
+		return x.ClientPush
+	}
+	return false
+}
+
 type StartSecretImportResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SecretImport  *SecretImport          `protobuf:"bytes,1,opt,name=secret_import,json=secretImport,proto3" json:"secret_import,omitempty"`
@@ -1582,6 +1605,224 @@ func (x *StartSecretImportResponse) GetSecretImport() *SecretImport {
 	return nil
 }
 
+type ConfirmSecretImportPushRequest struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	ImportId    string                 `protobuf:"bytes,2,opt,name=import_id,json=importId,proto3" json:"import_id,omitempty"`
+	// SHA of the commit the client pushed; it must be GithubImportPush.commit_sha.
+	CommitSha     string `protobuf:"bytes,3,opt,name=commit_sha,json=commitSha,proto3" json:"commit_sha,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConfirmSecretImportPushRequest) Reset() {
+	*x = ConfirmSecretImportPushRequest{}
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConfirmSecretImportPushRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConfirmSecretImportPushRequest) ProtoMessage() {}
+
+func (x *ConfirmSecretImportPushRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConfirmSecretImportPushRequest.ProtoReflect.Descriptor instead.
+func (*ConfirmSecretImportPushRequest) Descriptor() ([]byte, []int) {
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *ConfirmSecretImportPushRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *ConfirmSecretImportPushRequest) GetImportId() string {
+	if x != nil {
+		return x.ImportId
+	}
+	return ""
+}
+
+func (x *ConfirmSecretImportPushRequest) GetCommitSha() string {
+	if x != nil {
+		return x.CommitSha
+	}
+	return ""
+}
+
+type ConfirmSecretImportPushResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SecretImport  *SecretImport          `protobuf:"bytes,1,opt,name=secret_import,json=secretImport,proto3" json:"secret_import,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConfirmSecretImportPushResponse) Reset() {
+	*x = ConfirmSecretImportPushResponse{}
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConfirmSecretImportPushResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConfirmSecretImportPushResponse) ProtoMessage() {}
+
+func (x *ConfirmSecretImportPushResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConfirmSecretImportPushResponse.ProtoReflect.Descriptor instead.
+func (*ConfirmSecretImportPushResponse) Descriptor() ([]byte, []int) {
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ConfirmSecretImportPushResponse) GetSecretImport() *SecretImport {
+	if x != nil {
+		return x.SecretImport
+	}
+	return nil
+}
+
+type CloseSecretImportRequest struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	ImportId    string                 `protobuf:"bytes,2,opt,name=import_id,json=importId,proto3" json:"import_id,omitempty"`
+	Cleanup     GithubImportCleanup    `protobuf:"varint,3,opt,name=cleanup,proto3,enum=tenki.cloud.workspace.v1beta1.GithubImportCleanup" json:"cleanup,omitempty"`
+	// Set when the client could not push the branch.
+	PushFailure   GithubImportPushFailure `protobuf:"varint,4,opt,name=push_failure,json=pushFailure,proto3,enum=tenki.cloud.workspace.v1beta1.GithubImportPushFailure" json:"push_failure,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CloseSecretImportRequest) Reset() {
+	*x = CloseSecretImportRequest{}
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CloseSecretImportRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CloseSecretImportRequest) ProtoMessage() {}
+
+func (x *CloseSecretImportRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CloseSecretImportRequest.ProtoReflect.Descriptor instead.
+func (*CloseSecretImportRequest) Descriptor() ([]byte, []int) {
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *CloseSecretImportRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *CloseSecretImportRequest) GetImportId() string {
+	if x != nil {
+		return x.ImportId
+	}
+	return ""
+}
+
+func (x *CloseSecretImportRequest) GetCleanup() GithubImportCleanup {
+	if x != nil {
+		return x.Cleanup
+	}
+	return GithubImportCleanup_GITHUB_IMPORT_CLEANUP_UNSPECIFIED
+}
+
+func (x *CloseSecretImportRequest) GetPushFailure() GithubImportPushFailure {
+	if x != nil {
+		return x.PushFailure
+	}
+	return GithubImportPushFailure_GITHUB_IMPORT_PUSH_FAILURE_UNSPECIFIED
+}
+
+type CloseSecretImportResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SecretImport  *SecretImport          `protobuf:"bytes,1,opt,name=secret_import,json=secretImport,proto3" json:"secret_import,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CloseSecretImportResponse) Reset() {
+	*x = CloseSecretImportResponse{}
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CloseSecretImportResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CloseSecretImportResponse) ProtoMessage() {}
+
+func (x *CloseSecretImportResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CloseSecretImportResponse.ProtoReflect.Descriptor instead.
+func (*CloseSecretImportResponse) Descriptor() ([]byte, []int) {
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *CloseSecretImportResponse) GetSecretImport() *SecretImport {
+	if x != nil {
+		return x.SecretImport
+	}
+	return nil
+}
+
 type GetSecretImportRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	WorkspaceId   string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
@@ -1592,7 +1833,7 @@ type GetSecretImportRequest struct {
 
 func (x *GetSecretImportRequest) Reset() {
 	*x = GetSecretImportRequest{}
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[17]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1604,7 +1845,7 @@ func (x *GetSecretImportRequest) String() string {
 func (*GetSecretImportRequest) ProtoMessage() {}
 
 func (x *GetSecretImportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[17]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1617,7 +1858,7 @@ func (x *GetSecretImportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSecretImportRequest.ProtoReflect.Descriptor instead.
 func (*GetSecretImportRequest) Descriptor() ([]byte, []int) {
-	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{17}
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *GetSecretImportRequest) GetWorkspaceId() string {
@@ -1643,7 +1884,7 @@ type GetSecretImportResponse struct {
 
 func (x *GetSecretImportResponse) Reset() {
 	*x = GetSecretImportResponse{}
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[18]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1655,7 +1896,7 @@ func (x *GetSecretImportResponse) String() string {
 func (*GetSecretImportResponse) ProtoMessage() {}
 
 func (x *GetSecretImportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[18]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1668,7 +1909,7 @@ func (x *GetSecretImportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSecretImportResponse.ProtoReflect.Descriptor instead.
 func (*GetSecretImportResponse) Descriptor() ([]byte, []int) {
-	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{18}
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *GetSecretImportResponse) GetSecretImport() *SecretImport {
@@ -1690,7 +1931,7 @@ type ListSecretVersionsRequest struct {
 
 func (x *ListSecretVersionsRequest) Reset() {
 	*x = ListSecretVersionsRequest{}
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[19]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1702,7 +1943,7 @@ func (x *ListSecretVersionsRequest) String() string {
 func (*ListSecretVersionsRequest) ProtoMessage() {}
 
 func (x *ListSecretVersionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[19]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1715,7 +1956,7 @@ func (x *ListSecretVersionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSecretVersionsRequest.ProtoReflect.Descriptor instead.
 func (*ListSecretVersionsRequest) Descriptor() ([]byte, []int) {
-	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{19}
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ListSecretVersionsRequest) GetWorkspaceId() string {
@@ -1756,7 +1997,7 @@ type ListSecretVersionsResponse struct {
 
 func (x *ListSecretVersionsResponse) Reset() {
 	*x = ListSecretVersionsResponse{}
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[20]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1768,7 +2009,7 @@ func (x *ListSecretVersionsResponse) String() string {
 func (*ListSecretVersionsResponse) ProtoMessage() {}
 
 func (x *ListSecretVersionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[20]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1781,7 +2022,7 @@ func (x *ListSecretVersionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSecretVersionsResponse.ProtoReflect.Descriptor instead.
 func (*ListSecretVersionsResponse) Descriptor() ([]byte, []int) {
-	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{20}
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ListSecretVersionsResponse) GetVersions() []*SecretVersion {
@@ -1813,7 +2054,7 @@ type RevokeSecretRequest struct {
 
 func (x *RevokeSecretRequest) Reset() {
 	*x = RevokeSecretRequest{}
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[21]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1825,7 +2066,7 @@ func (x *RevokeSecretRequest) String() string {
 func (*RevokeSecretRequest) ProtoMessage() {}
 
 func (x *RevokeSecretRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[21]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1838,7 +2079,7 @@ func (x *RevokeSecretRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeSecretRequest.ProtoReflect.Descriptor instead.
 func (*RevokeSecretRequest) Descriptor() ([]byte, []int) {
-	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{21}
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *RevokeSecretRequest) GetWorkspaceId() string {
@@ -1885,7 +2126,7 @@ type RevokeSecretResponse struct {
 
 func (x *RevokeSecretResponse) Reset() {
 	*x = RevokeSecretResponse{}
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[22]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1897,7 +2138,7 @@ func (x *RevokeSecretResponse) String() string {
 func (*RevokeSecretResponse) ProtoMessage() {}
 
 func (x *RevokeSecretResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[22]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1910,7 +2151,7 @@ func (x *RevokeSecretResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeSecretResponse.ProtoReflect.Descriptor instead.
 func (*RevokeSecretResponse) Descriptor() ([]byte, []int) {
-	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{22}
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *RevokeSecretResponse) GetSecret() *Secret {
@@ -1932,7 +2173,7 @@ type DeleteSecretRequest struct {
 
 func (x *DeleteSecretRequest) Reset() {
 	*x = DeleteSecretRequest{}
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[23]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1944,7 +2185,7 @@ func (x *DeleteSecretRequest) String() string {
 func (*DeleteSecretRequest) ProtoMessage() {}
 
 func (x *DeleteSecretRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[23]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1957,7 +2198,7 @@ func (x *DeleteSecretRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSecretRequest.ProtoReflect.Descriptor instead.
 func (*DeleteSecretRequest) Descriptor() ([]byte, []int) {
-	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{23}
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *DeleteSecretRequest) GetWorkspaceId() string {
@@ -1997,7 +2238,7 @@ type DeleteSecretResponse struct {
 
 func (x *DeleteSecretResponse) Reset() {
 	*x = DeleteSecretResponse{}
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[24]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2009,7 +2250,7 @@ func (x *DeleteSecretResponse) String() string {
 func (*DeleteSecretResponse) ProtoMessage() {}
 
 func (x *DeleteSecretResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[24]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2022,7 +2263,7 @@ func (x *DeleteSecretResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSecretResponse.ProtoReflect.Descriptor instead.
 func (*DeleteSecretResponse) Descriptor() ([]byte, []int) {
-	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{24}
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *DeleteSecretResponse) GetSecret() *Secret {
@@ -2049,7 +2290,7 @@ type SecretAccessPolicy struct {
 
 func (x *SecretAccessPolicy) Reset() {
 	*x = SecretAccessPolicy{}
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[25]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2061,7 +2302,7 @@ func (x *SecretAccessPolicy) String() string {
 func (*SecretAccessPolicy) ProtoMessage() {}
 
 func (x *SecretAccessPolicy) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[25]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2074,7 +2315,7 @@ func (x *SecretAccessPolicy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecretAccessPolicy.ProtoReflect.Descriptor instead.
 func (*SecretAccessPolicy) Descriptor() ([]byte, []int) {
-	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{25}
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *SecretAccessPolicy) GetId() string {
@@ -2152,7 +2393,7 @@ type CreateSecretPolicyRequest struct {
 
 func (x *CreateSecretPolicyRequest) Reset() {
 	*x = CreateSecretPolicyRequest{}
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[26]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2164,7 +2405,7 @@ func (x *CreateSecretPolicyRequest) String() string {
 func (*CreateSecretPolicyRequest) ProtoMessage() {}
 
 func (x *CreateSecretPolicyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[26]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2177,7 +2418,7 @@ func (x *CreateSecretPolicyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSecretPolicyRequest.ProtoReflect.Descriptor instead.
 func (*CreateSecretPolicyRequest) Descriptor() ([]byte, []int) {
-	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{26}
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *CreateSecretPolicyRequest) GetWorkspaceId() string {
@@ -2217,7 +2458,7 @@ type CreateSecretPolicyResponse struct {
 
 func (x *CreateSecretPolicyResponse) Reset() {
 	*x = CreateSecretPolicyResponse{}
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[27]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2229,7 +2470,7 @@ func (x *CreateSecretPolicyResponse) String() string {
 func (*CreateSecretPolicyResponse) ProtoMessage() {}
 
 func (x *CreateSecretPolicyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[27]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2242,7 +2483,7 @@ func (x *CreateSecretPolicyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSecretPolicyResponse.ProtoReflect.Descriptor instead.
 func (*CreateSecretPolicyResponse) Descriptor() ([]byte, []int) {
-	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{27}
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *CreateSecretPolicyResponse) GetPolicy() *SecretAccessPolicy {
@@ -2265,7 +2506,7 @@ type UpdateSecretPolicyRequest struct {
 
 func (x *UpdateSecretPolicyRequest) Reset() {
 	*x = UpdateSecretPolicyRequest{}
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[28]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2277,7 +2518,7 @@ func (x *UpdateSecretPolicyRequest) String() string {
 func (*UpdateSecretPolicyRequest) ProtoMessage() {}
 
 func (x *UpdateSecretPolicyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[28]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2290,7 +2531,7 @@ func (x *UpdateSecretPolicyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateSecretPolicyRequest.ProtoReflect.Descriptor instead.
 func (*UpdateSecretPolicyRequest) Descriptor() ([]byte, []int) {
-	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{28}
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *UpdateSecretPolicyRequest) GetWorkspaceId() string {
@@ -2337,7 +2578,7 @@ type UpdateSecretPolicyResponse struct {
 
 func (x *UpdateSecretPolicyResponse) Reset() {
 	*x = UpdateSecretPolicyResponse{}
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[29]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2349,7 +2590,7 @@ func (x *UpdateSecretPolicyResponse) String() string {
 func (*UpdateSecretPolicyResponse) ProtoMessage() {}
 
 func (x *UpdateSecretPolicyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[29]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2362,7 +2603,7 @@ func (x *UpdateSecretPolicyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateSecretPolicyResponse.ProtoReflect.Descriptor instead.
 func (*UpdateSecretPolicyResponse) Descriptor() ([]byte, []int) {
-	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{29}
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *UpdateSecretPolicyResponse) GetPolicy() *SecretAccessPolicy {
@@ -2384,7 +2625,7 @@ type DeleteSecretPolicyRequest struct {
 
 func (x *DeleteSecretPolicyRequest) Reset() {
 	*x = DeleteSecretPolicyRequest{}
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[30]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2396,7 +2637,7 @@ func (x *DeleteSecretPolicyRequest) String() string {
 func (*DeleteSecretPolicyRequest) ProtoMessage() {}
 
 func (x *DeleteSecretPolicyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[30]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2409,7 +2650,7 @@ func (x *DeleteSecretPolicyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSecretPolicyRequest.ProtoReflect.Descriptor instead.
 func (*DeleteSecretPolicyRequest) Descriptor() ([]byte, []int) {
-	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{30}
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *DeleteSecretPolicyRequest) GetWorkspaceId() string {
@@ -2449,7 +2690,7 @@ type DeleteSecretPolicyResponse struct {
 
 func (x *DeleteSecretPolicyResponse) Reset() {
 	*x = DeleteSecretPolicyResponse{}
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[31]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2461,7 +2702,7 @@ func (x *DeleteSecretPolicyResponse) String() string {
 func (*DeleteSecretPolicyResponse) ProtoMessage() {}
 
 func (x *DeleteSecretPolicyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[31]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2474,7 +2715,7 @@ func (x *DeleteSecretPolicyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSecretPolicyResponse.ProtoReflect.Descriptor instead.
 func (*DeleteSecretPolicyResponse) Descriptor() ([]byte, []int) {
-	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{31}
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *DeleteSecretPolicyResponse) GetPolicy() *SecretAccessPolicy {
@@ -2494,7 +2735,7 @@ type GetSecretPolicyRequest struct {
 
 func (x *GetSecretPolicyRequest) Reset() {
 	*x = GetSecretPolicyRequest{}
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[32]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2506,7 +2747,7 @@ func (x *GetSecretPolicyRequest) String() string {
 func (*GetSecretPolicyRequest) ProtoMessage() {}
 
 func (x *GetSecretPolicyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[32]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2519,7 +2760,7 @@ func (x *GetSecretPolicyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSecretPolicyRequest.ProtoReflect.Descriptor instead.
 func (*GetSecretPolicyRequest) Descriptor() ([]byte, []int) {
-	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{32}
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *GetSecretPolicyRequest) GetWorkspaceId() string {
@@ -2545,7 +2786,7 @@ type GetSecretPolicyResponse struct {
 
 func (x *GetSecretPolicyResponse) Reset() {
 	*x = GetSecretPolicyResponse{}
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[33]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2557,7 +2798,7 @@ func (x *GetSecretPolicyResponse) String() string {
 func (*GetSecretPolicyResponse) ProtoMessage() {}
 
 func (x *GetSecretPolicyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[33]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2570,7 +2811,7 @@ func (x *GetSecretPolicyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSecretPolicyResponse.ProtoReflect.Descriptor instead.
 func (*GetSecretPolicyResponse) Descriptor() ([]byte, []int) {
-	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{33}
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *GetSecretPolicyResponse) GetPolicy() *SecretAccessPolicy {
@@ -2591,7 +2832,7 @@ type ListSecretPoliciesRequest struct {
 
 func (x *ListSecretPoliciesRequest) Reset() {
 	*x = ListSecretPoliciesRequest{}
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[34]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2603,7 +2844,7 @@ func (x *ListSecretPoliciesRequest) String() string {
 func (*ListSecretPoliciesRequest) ProtoMessage() {}
 
 func (x *ListSecretPoliciesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[34]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2616,7 +2857,7 @@ func (x *ListSecretPoliciesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSecretPoliciesRequest.ProtoReflect.Descriptor instead.
 func (*ListSecretPoliciesRequest) Descriptor() ([]byte, []int) {
-	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{34}
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *ListSecretPoliciesRequest) GetWorkspaceId() string {
@@ -2650,7 +2891,7 @@ type ListSecretPoliciesResponse struct {
 
 func (x *ListSecretPoliciesResponse) Reset() {
 	*x = ListSecretPoliciesResponse{}
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[35]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2662,7 +2903,7 @@ func (x *ListSecretPoliciesResponse) String() string {
 func (*ListSecretPoliciesResponse) ProtoMessage() {}
 
 func (x *ListSecretPoliciesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[35]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2675,7 +2916,7 @@ func (x *ListSecretPoliciesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSecretPoliciesResponse.ProtoReflect.Descriptor instead.
 func (*ListSecretPoliciesResponse) Descriptor() ([]byte, []int) {
-	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{35}
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ListSecretPoliciesResponse) GetPolicies() []*SecretAccessPolicy {
@@ -2707,7 +2948,7 @@ type SecretRequestRule struct {
 
 func (x *SecretRequestRule) Reset() {
 	*x = SecretRequestRule{}
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[36]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2719,7 +2960,7 @@ func (x *SecretRequestRule) String() string {
 func (*SecretRequestRule) ProtoMessage() {}
 
 func (x *SecretRequestRule) ProtoReflect() protoreflect.Message {
-	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[36]
+	mi := &file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2732,7 +2973,7 @@ func (x *SecretRequestRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecretRequestRule.ProtoReflect.Descriptor instead.
 func (*SecretRequestRule) Descriptor() ([]byte, []int) {
-	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{36}
+	return file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *SecretRequestRule) GetOrigin() string {
@@ -2788,7 +3029,7 @@ var File_tenki_cloud_workspace_v1beta1_secrets_proto protoreflect.FileDescriptor
 
 const file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDesc = "" +
 	"\n" +
-	"+tenki/cloud/workspace/v1beta1/secrets.proto\x12\x1dtenki.cloud.workspace.v1beta1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x82\x04\n" +
+	"+tenki/cloud/workspace/v1beta1/secrets.proto\x12\x1dtenki.cloud.workspace.v1beta1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a1tenki/cloud/workspace/v1beta1/github_import.proto\"\x82\x04\n" +
 	"\x06Secret\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fworkspace_id\x18\x02 \x01(\tR\vworkspaceId\x12\x12\n" +
@@ -2884,7 +3125,7 @@ const file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDesc = "" +
 	"\vnext_cursor\x18\x02 \x01(\tR\n" +
 	"nextCursor\"/\n" +
 	"\x10SecretRepository\x12\x1b\n" +
-	"\tfull_name\x18\x01 \x01(\tR\bfullName\"\xb6\x05\n" +
+	"\tfull_name\x18\x01 \x01(\tR\bfullName\"\xfb\x05\n" +
 	"\fSecretImport\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fworkspace_id\x18\x02 \x01(\tR\vworkspaceId\x12\x1e\n" +
@@ -2908,18 +3149,35 @@ const file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDesc = "" +
 	"\n" +
 	"run_status\x18\x0f \x01(\tR\trunStatus\x12%\n" +
 	"\x0erun_conclusion\x18\x10 \x01(\tR\rrunConclusion\x121\n" +
-	"\x14environments_unknown\x18\x11 \x01(\bR\x13environmentsUnknown\"\x81\x01\n" +
+	"\x14environments_unknown\x18\x11 \x01(\bR\x13environmentsUnknown\x12C\n" +
+	"\x04push\x18\x12 \x01(\v2/.tenki.cloud.workspace.v1beta1.GithubImportPushR\x04push\"\x81\x01\n" +
 	"\rSkippedSecret\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12D\n" +
-	"\x04code\x18\x03 \x01(\x0e20.tenki.cloud.workspace.v1beta1.SkippedSecretCodeR\x04code\"{\n" +
+	"\x04code\x18\x03 \x01(\x0e20.tenki.cloud.workspace.v1beta1.SkippedSecretCodeR\x04code\"\x9c\x01\n" +
 	"\x18StartSecretImportRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1e\n" +
 	"\n" +
 	"repository\x18\x02 \x01(\tR\n" +
 	"repository\x12\x1c\n" +
-	"\toverwrite\x18\x03 \x01(\bR\toverwrite\"m\n" +
+	"\toverwrite\x18\x03 \x01(\bR\toverwrite\x12\x1f\n" +
+	"\vclient_push\x18\x04 \x01(\bR\n" +
+	"clientPush\"m\n" +
 	"\x19StartSecretImportResponse\x12P\n" +
+	"\rsecret_import\x18\x01 \x01(\v2+.tenki.cloud.workspace.v1beta1.SecretImportR\fsecretImport\"\x7f\n" +
+	"\x1eConfirmSecretImportPushRequest\x12!\n" +
+	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1b\n" +
+	"\timport_id\x18\x02 \x01(\tR\bimportId\x12\x1d\n" +
+	"\n" +
+	"commit_sha\x18\x03 \x01(\tR\tcommitSha\"s\n" +
+	"\x1fConfirmSecretImportPushResponse\x12P\n" +
+	"\rsecret_import\x18\x01 \x01(\v2+.tenki.cloud.workspace.v1beta1.SecretImportR\fsecretImport\"\x83\x02\n" +
+	"\x18CloseSecretImportRequest\x12!\n" +
+	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1b\n" +
+	"\timport_id\x18\x02 \x01(\tR\bimportId\x12L\n" +
+	"\acleanup\x18\x03 \x01(\x0e22.tenki.cloud.workspace.v1beta1.GithubImportCleanupR\acleanup\x12Y\n" +
+	"\fpush_failure\x18\x04 \x01(\x0e26.tenki.cloud.workspace.v1beta1.GithubImportPushFailureR\vpushFailure\"m\n" +
+	"\x19CloseSecretImportResponse\x12P\n" +
 	"\rsecret_import\x18\x01 \x01(\v2+.tenki.cloud.workspace.v1beta1.SecretImportR\fsecretImport\"X\n" +
 	"\x16GetSecretImportRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1b\n" +
@@ -3026,18 +3284,19 @@ const file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDesc = "" +
 	"\x1dSECRET_SORT_FIELD_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16SECRET_SORT_FIELD_NAME\x10\x01\x12\x1c\n" +
 	"\x18SECRET_SORT_FIELD_STATUS\x10\x02\x12 \n" +
-	"\x1cSECRET_SORT_FIELD_UPDATED_AT\x10\x04*\xbd\x01\n" +
+	"\x1cSECRET_SORT_FIELD_UPDATED_AT\x10\x04*\xe0\x01\n" +
 	"\x11SecretImportState\x12#\n" +
 	"\x1fSECRET_IMPORT_STATE_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bSECRET_IMPORT_STATE_PENDING\x10\x01\x12!\n" +
 	"\x1dSECRET_IMPORT_STATE_SUCCEEDED\x10\x02\x12\x1e\n" +
 	"\x1aSECRET_IMPORT_STATE_FAILED\x10\x03\x12\x1f\n" +
-	"\x1bSECRET_IMPORT_STATE_EXPIRED\x10\x04*\xaf\x01\n" +
+	"\x1bSECRET_IMPORT_STATE_EXPIRED\x10\x04\x12!\n" +
+	"\x1dSECRET_IMPORT_STATE_CANCELLED\x10\x05*\xaf\x01\n" +
 	"\x11SkippedSecretCode\x12#\n" +
 	"\x1fSKIPPED_SECRET_CODE_UNSPECIFIED\x10\x00\x12&\n" +
 	"\"SKIPPED_SECRET_CODE_ALREADY_EXISTS\x10\x01\x12$\n" +
 	" SKIPPED_SECRET_CODE_INVALID_NAME\x10\x02\x12'\n" +
-	"#SKIPPED_SECRET_CODE_VALUE_TOO_LARGE\x10\x032\xc6\x0f\n" +
+	"#SKIPPED_SECRET_CODE_VALUE_TOO_LARGE\x10\x032\xea\x11\n" +
 	"\x17WorkspaceSecretsService\x12\x89\x01\n" +
 	"\x12CreateSecretPolicy\x128.tenki.cloud.workspace.v1beta1.CreateSecretPolicyRequest\x1a9.tenki.cloud.workspace.v1beta1.CreateSecretPolicyResponse\x12\x89\x01\n" +
 	"\x12UpdateSecretPolicy\x128.tenki.cloud.workspace.v1beta1.UpdateSecretPolicyRequest\x1a9.tenki.cloud.workspace.v1beta1.UpdateSecretPolicyResponse\x12\x80\x01\n" +
@@ -3049,7 +3308,9 @@ const file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDesc = "" +
 	"\tGetSecret\x12/.tenki.cloud.workspace.v1beta1.GetSecretRequest\x1a0.tenki.cloud.workspace.v1beta1.GetSecretResponse\x12t\n" +
 	"\vListSecrets\x121.tenki.cloud.workspace.v1beta1.ListSecretsRequest\x1a2.tenki.cloud.workspace.v1beta1.ListSecretsResponse\x12\x95\x01\n" +
 	"\x16ListSecretRepositories\x12<.tenki.cloud.workspace.v1beta1.ListSecretRepositoriesRequest\x1a=.tenki.cloud.workspace.v1beta1.ListSecretRepositoriesResponse\x12\x86\x01\n" +
-	"\x11StartSecretImport\x127.tenki.cloud.workspace.v1beta1.StartSecretImportRequest\x1a8.tenki.cloud.workspace.v1beta1.StartSecretImportResponse\x12\x80\x01\n" +
+	"\x11StartSecretImport\x127.tenki.cloud.workspace.v1beta1.StartSecretImportRequest\x1a8.tenki.cloud.workspace.v1beta1.StartSecretImportResponse\x12\x98\x01\n" +
+	"\x17ConfirmSecretImportPush\x12=.tenki.cloud.workspace.v1beta1.ConfirmSecretImportPushRequest\x1a>.tenki.cloud.workspace.v1beta1.ConfirmSecretImportPushResponse\x12\x86\x01\n" +
+	"\x11CloseSecretImport\x127.tenki.cloud.workspace.v1beta1.CloseSecretImportRequest\x1a8.tenki.cloud.workspace.v1beta1.CloseSecretImportResponse\x12\x80\x01\n" +
 	"\x0fGetSecretImport\x125.tenki.cloud.workspace.v1beta1.GetSecretImportRequest\x1a6.tenki.cloud.workspace.v1beta1.GetSecretImportResponse\x12\x89\x01\n" +
 	"\x12ListSecretVersions\x128.tenki.cloud.workspace.v1beta1.ListSecretVersionsRequest\x1a9.tenki.cloud.workspace.v1beta1.ListSecretVersionsResponse\x12w\n" +
 	"\fRevokeSecret\x122.tenki.cloud.workspace.v1beta1.RevokeSecretRequest\x1a3.tenki.cloud.workspace.v1beta1.RevokeSecretResponse\x12w\n" +
@@ -3069,60 +3330,67 @@ func file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDescGZIP() []byte {
 }
 
 var file_tenki_cloud_workspace_v1beta1_secrets_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
+var file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes = make([]protoimpl.MessageInfo, 41)
 var file_tenki_cloud_workspace_v1beta1_secrets_proto_goTypes = []any{
-	(SecretScope)(0),                       // 0: tenki.cloud.workspace.v1beta1.SecretScope
-	(SecretAvailability)(0),                // 1: tenki.cloud.workspace.v1beta1.SecretAvailability
-	(SecretSortField)(0),                   // 2: tenki.cloud.workspace.v1beta1.SecretSortField
-	(SecretImportState)(0),                 // 3: tenki.cloud.workspace.v1beta1.SecretImportState
-	(SkippedSecretCode)(0),                 // 4: tenki.cloud.workspace.v1beta1.SkippedSecretCode
-	(*Secret)(nil),                         // 5: tenki.cloud.workspace.v1beta1.Secret
-	(*SecretVersion)(nil),                  // 6: tenki.cloud.workspace.v1beta1.SecretVersion
-	(*CreateSecretRequest)(nil),            // 7: tenki.cloud.workspace.v1beta1.CreateSecretRequest
-	(*CreateSecretResponse)(nil),           // 8: tenki.cloud.workspace.v1beta1.CreateSecretResponse
-	(*UpdateSecretRequest)(nil),            // 9: tenki.cloud.workspace.v1beta1.UpdateSecretRequest
-	(*UpdateSecretResponse)(nil),           // 10: tenki.cloud.workspace.v1beta1.UpdateSecretResponse
-	(*GetSecretRequest)(nil),               // 11: tenki.cloud.workspace.v1beta1.GetSecretRequest
-	(*GetSecretResponse)(nil),              // 12: tenki.cloud.workspace.v1beta1.GetSecretResponse
-	(*ListSecretsRequest)(nil),             // 13: tenki.cloud.workspace.v1beta1.ListSecretsRequest
-	(*ListSecretsResponse)(nil),            // 14: tenki.cloud.workspace.v1beta1.ListSecretsResponse
-	(*ListSecretRepositoriesRequest)(nil),  // 15: tenki.cloud.workspace.v1beta1.ListSecretRepositoriesRequest
-	(*ListSecretRepositoriesResponse)(nil), // 16: tenki.cloud.workspace.v1beta1.ListSecretRepositoriesResponse
-	(*SecretRepository)(nil),               // 17: tenki.cloud.workspace.v1beta1.SecretRepository
-	(*SecretImport)(nil),                   // 18: tenki.cloud.workspace.v1beta1.SecretImport
-	(*SkippedSecret)(nil),                  // 19: tenki.cloud.workspace.v1beta1.SkippedSecret
-	(*StartSecretImportRequest)(nil),       // 20: tenki.cloud.workspace.v1beta1.StartSecretImportRequest
-	(*StartSecretImportResponse)(nil),      // 21: tenki.cloud.workspace.v1beta1.StartSecretImportResponse
-	(*GetSecretImportRequest)(nil),         // 22: tenki.cloud.workspace.v1beta1.GetSecretImportRequest
-	(*GetSecretImportResponse)(nil),        // 23: tenki.cloud.workspace.v1beta1.GetSecretImportResponse
-	(*ListSecretVersionsRequest)(nil),      // 24: tenki.cloud.workspace.v1beta1.ListSecretVersionsRequest
-	(*ListSecretVersionsResponse)(nil),     // 25: tenki.cloud.workspace.v1beta1.ListSecretVersionsResponse
-	(*RevokeSecretRequest)(nil),            // 26: tenki.cloud.workspace.v1beta1.RevokeSecretRequest
-	(*RevokeSecretResponse)(nil),           // 27: tenki.cloud.workspace.v1beta1.RevokeSecretResponse
-	(*DeleteSecretRequest)(nil),            // 28: tenki.cloud.workspace.v1beta1.DeleteSecretRequest
-	(*DeleteSecretResponse)(nil),           // 29: tenki.cloud.workspace.v1beta1.DeleteSecretResponse
-	(*SecretAccessPolicy)(nil),             // 30: tenki.cloud.workspace.v1beta1.SecretAccessPolicy
-	(*CreateSecretPolicyRequest)(nil),      // 31: tenki.cloud.workspace.v1beta1.CreateSecretPolicyRequest
-	(*CreateSecretPolicyResponse)(nil),     // 32: tenki.cloud.workspace.v1beta1.CreateSecretPolicyResponse
-	(*UpdateSecretPolicyRequest)(nil),      // 33: tenki.cloud.workspace.v1beta1.UpdateSecretPolicyRequest
-	(*UpdateSecretPolicyResponse)(nil),     // 34: tenki.cloud.workspace.v1beta1.UpdateSecretPolicyResponse
-	(*DeleteSecretPolicyRequest)(nil),      // 35: tenki.cloud.workspace.v1beta1.DeleteSecretPolicyRequest
-	(*DeleteSecretPolicyResponse)(nil),     // 36: tenki.cloud.workspace.v1beta1.DeleteSecretPolicyResponse
-	(*GetSecretPolicyRequest)(nil),         // 37: tenki.cloud.workspace.v1beta1.GetSecretPolicyRequest
-	(*GetSecretPolicyResponse)(nil),        // 38: tenki.cloud.workspace.v1beta1.GetSecretPolicyResponse
-	(*ListSecretPoliciesRequest)(nil),      // 39: tenki.cloud.workspace.v1beta1.ListSecretPoliciesRequest
-	(*ListSecretPoliciesResponse)(nil),     // 40: tenki.cloud.workspace.v1beta1.ListSecretPoliciesResponse
-	(*SecretRequestRule)(nil),              // 41: tenki.cloud.workspace.v1beta1.SecretRequestRule
-	(*timestamppb.Timestamp)(nil),          // 42: google.protobuf.Timestamp
+	(SecretScope)(0),                        // 0: tenki.cloud.workspace.v1beta1.SecretScope
+	(SecretAvailability)(0),                 // 1: tenki.cloud.workspace.v1beta1.SecretAvailability
+	(SecretSortField)(0),                    // 2: tenki.cloud.workspace.v1beta1.SecretSortField
+	(SecretImportState)(0),                  // 3: tenki.cloud.workspace.v1beta1.SecretImportState
+	(SkippedSecretCode)(0),                  // 4: tenki.cloud.workspace.v1beta1.SkippedSecretCode
+	(*Secret)(nil),                          // 5: tenki.cloud.workspace.v1beta1.Secret
+	(*SecretVersion)(nil),                   // 6: tenki.cloud.workspace.v1beta1.SecretVersion
+	(*CreateSecretRequest)(nil),             // 7: tenki.cloud.workspace.v1beta1.CreateSecretRequest
+	(*CreateSecretResponse)(nil),            // 8: tenki.cloud.workspace.v1beta1.CreateSecretResponse
+	(*UpdateSecretRequest)(nil),             // 9: tenki.cloud.workspace.v1beta1.UpdateSecretRequest
+	(*UpdateSecretResponse)(nil),            // 10: tenki.cloud.workspace.v1beta1.UpdateSecretResponse
+	(*GetSecretRequest)(nil),                // 11: tenki.cloud.workspace.v1beta1.GetSecretRequest
+	(*GetSecretResponse)(nil),               // 12: tenki.cloud.workspace.v1beta1.GetSecretResponse
+	(*ListSecretsRequest)(nil),              // 13: tenki.cloud.workspace.v1beta1.ListSecretsRequest
+	(*ListSecretsResponse)(nil),             // 14: tenki.cloud.workspace.v1beta1.ListSecretsResponse
+	(*ListSecretRepositoriesRequest)(nil),   // 15: tenki.cloud.workspace.v1beta1.ListSecretRepositoriesRequest
+	(*ListSecretRepositoriesResponse)(nil),  // 16: tenki.cloud.workspace.v1beta1.ListSecretRepositoriesResponse
+	(*SecretRepository)(nil),                // 17: tenki.cloud.workspace.v1beta1.SecretRepository
+	(*SecretImport)(nil),                    // 18: tenki.cloud.workspace.v1beta1.SecretImport
+	(*SkippedSecret)(nil),                   // 19: tenki.cloud.workspace.v1beta1.SkippedSecret
+	(*StartSecretImportRequest)(nil),        // 20: tenki.cloud.workspace.v1beta1.StartSecretImportRequest
+	(*StartSecretImportResponse)(nil),       // 21: tenki.cloud.workspace.v1beta1.StartSecretImportResponse
+	(*ConfirmSecretImportPushRequest)(nil),  // 22: tenki.cloud.workspace.v1beta1.ConfirmSecretImportPushRequest
+	(*ConfirmSecretImportPushResponse)(nil), // 23: tenki.cloud.workspace.v1beta1.ConfirmSecretImportPushResponse
+	(*CloseSecretImportRequest)(nil),        // 24: tenki.cloud.workspace.v1beta1.CloseSecretImportRequest
+	(*CloseSecretImportResponse)(nil),       // 25: tenki.cloud.workspace.v1beta1.CloseSecretImportResponse
+	(*GetSecretImportRequest)(nil),          // 26: tenki.cloud.workspace.v1beta1.GetSecretImportRequest
+	(*GetSecretImportResponse)(nil),         // 27: tenki.cloud.workspace.v1beta1.GetSecretImportResponse
+	(*ListSecretVersionsRequest)(nil),       // 28: tenki.cloud.workspace.v1beta1.ListSecretVersionsRequest
+	(*ListSecretVersionsResponse)(nil),      // 29: tenki.cloud.workspace.v1beta1.ListSecretVersionsResponse
+	(*RevokeSecretRequest)(nil),             // 30: tenki.cloud.workspace.v1beta1.RevokeSecretRequest
+	(*RevokeSecretResponse)(nil),            // 31: tenki.cloud.workspace.v1beta1.RevokeSecretResponse
+	(*DeleteSecretRequest)(nil),             // 32: tenki.cloud.workspace.v1beta1.DeleteSecretRequest
+	(*DeleteSecretResponse)(nil),            // 33: tenki.cloud.workspace.v1beta1.DeleteSecretResponse
+	(*SecretAccessPolicy)(nil),              // 34: tenki.cloud.workspace.v1beta1.SecretAccessPolicy
+	(*CreateSecretPolicyRequest)(nil),       // 35: tenki.cloud.workspace.v1beta1.CreateSecretPolicyRequest
+	(*CreateSecretPolicyResponse)(nil),      // 36: tenki.cloud.workspace.v1beta1.CreateSecretPolicyResponse
+	(*UpdateSecretPolicyRequest)(nil),       // 37: tenki.cloud.workspace.v1beta1.UpdateSecretPolicyRequest
+	(*UpdateSecretPolicyResponse)(nil),      // 38: tenki.cloud.workspace.v1beta1.UpdateSecretPolicyResponse
+	(*DeleteSecretPolicyRequest)(nil),       // 39: tenki.cloud.workspace.v1beta1.DeleteSecretPolicyRequest
+	(*DeleteSecretPolicyResponse)(nil),      // 40: tenki.cloud.workspace.v1beta1.DeleteSecretPolicyResponse
+	(*GetSecretPolicyRequest)(nil),          // 41: tenki.cloud.workspace.v1beta1.GetSecretPolicyRequest
+	(*GetSecretPolicyResponse)(nil),         // 42: tenki.cloud.workspace.v1beta1.GetSecretPolicyResponse
+	(*ListSecretPoliciesRequest)(nil),       // 43: tenki.cloud.workspace.v1beta1.ListSecretPoliciesRequest
+	(*ListSecretPoliciesResponse)(nil),      // 44: tenki.cloud.workspace.v1beta1.ListSecretPoliciesResponse
+	(*SecretRequestRule)(nil),               // 45: tenki.cloud.workspace.v1beta1.SecretRequestRule
+	(*timestamppb.Timestamp)(nil),           // 46: google.protobuf.Timestamp
+	(*GithubImportPush)(nil),                // 47: tenki.cloud.workspace.v1beta1.GithubImportPush
+	(GithubImportCleanup)(0),                // 48: tenki.cloud.workspace.v1beta1.GithubImportCleanup
+	(GithubImportPushFailure)(0),            // 49: tenki.cloud.workspace.v1beta1.GithubImportPushFailure
 }
 var file_tenki_cloud_workspace_v1beta1_secrets_proto_depIdxs = []int32{
-	42, // 0: tenki.cloud.workspace.v1beta1.Secret.created_at:type_name -> google.protobuf.Timestamp
-	42, // 1: tenki.cloud.workspace.v1beta1.Secret.updated_at:type_name -> google.protobuf.Timestamp
-	42, // 2: tenki.cloud.workspace.v1beta1.Secret.revoked_at:type_name -> google.protobuf.Timestamp
-	42, // 3: tenki.cloud.workspace.v1beta1.Secret.deleted_at:type_name -> google.protobuf.Timestamp
+	46, // 0: tenki.cloud.workspace.v1beta1.Secret.created_at:type_name -> google.protobuf.Timestamp
+	46, // 1: tenki.cloud.workspace.v1beta1.Secret.updated_at:type_name -> google.protobuf.Timestamp
+	46, // 2: tenki.cloud.workspace.v1beta1.Secret.revoked_at:type_name -> google.protobuf.Timestamp
+	46, // 3: tenki.cloud.workspace.v1beta1.Secret.deleted_at:type_name -> google.protobuf.Timestamp
 	0,  // 4: tenki.cloud.workspace.v1beta1.Secret.scope:type_name -> tenki.cloud.workspace.v1beta1.SecretScope
-	42, // 5: tenki.cloud.workspace.v1beta1.SecretVersion.created_at:type_name -> google.protobuf.Timestamp
-	42, // 6: tenki.cloud.workspace.v1beta1.SecretVersion.revoked_at:type_name -> google.protobuf.Timestamp
+	46, // 5: tenki.cloud.workspace.v1beta1.SecretVersion.created_at:type_name -> google.protobuf.Timestamp
+	46, // 6: tenki.cloud.workspace.v1beta1.SecretVersion.revoked_at:type_name -> google.protobuf.Timestamp
 	0,  // 7: tenki.cloud.workspace.v1beta1.CreateSecretRequest.scope:type_name -> tenki.cloud.workspace.v1beta1.SecretScope
 	5,  // 8: tenki.cloud.workspace.v1beta1.CreateSecretResponse.secret:type_name -> tenki.cloud.workspace.v1beta1.Secret
 	1,  // 9: tenki.cloud.workspace.v1beta1.UpdateSecretRequest.availability:type_name -> tenki.cloud.workspace.v1beta1.SecretAvailability
@@ -3134,61 +3402,70 @@ var file_tenki_cloud_workspace_v1beta1_secrets_proto_depIdxs = []int32{
 	5,  // 15: tenki.cloud.workspace.v1beta1.ListSecretsResponse.secrets:type_name -> tenki.cloud.workspace.v1beta1.Secret
 	17, // 16: tenki.cloud.workspace.v1beta1.ListSecretRepositoriesResponse.repositories:type_name -> tenki.cloud.workspace.v1beta1.SecretRepository
 	3,  // 17: tenki.cloud.workspace.v1beta1.SecretImport.state:type_name -> tenki.cloud.workspace.v1beta1.SecretImportState
-	42, // 18: tenki.cloud.workspace.v1beta1.SecretImport.created_at:type_name -> google.protobuf.Timestamp
-	42, // 19: tenki.cloud.workspace.v1beta1.SecretImport.expires_at:type_name -> google.protobuf.Timestamp
+	46, // 18: tenki.cloud.workspace.v1beta1.SecretImport.created_at:type_name -> google.protobuf.Timestamp
+	46, // 19: tenki.cloud.workspace.v1beta1.SecretImport.expires_at:type_name -> google.protobuf.Timestamp
 	19, // 20: tenki.cloud.workspace.v1beta1.SecretImport.skipped:type_name -> tenki.cloud.workspace.v1beta1.SkippedSecret
-	4,  // 21: tenki.cloud.workspace.v1beta1.SkippedSecret.code:type_name -> tenki.cloud.workspace.v1beta1.SkippedSecretCode
-	18, // 22: tenki.cloud.workspace.v1beta1.StartSecretImportResponse.secret_import:type_name -> tenki.cloud.workspace.v1beta1.SecretImport
-	18, // 23: tenki.cloud.workspace.v1beta1.GetSecretImportResponse.secret_import:type_name -> tenki.cloud.workspace.v1beta1.SecretImport
-	6,  // 24: tenki.cloud.workspace.v1beta1.ListSecretVersionsResponse.versions:type_name -> tenki.cloud.workspace.v1beta1.SecretVersion
-	5,  // 25: tenki.cloud.workspace.v1beta1.RevokeSecretResponse.secret:type_name -> tenki.cloud.workspace.v1beta1.Secret
-	5,  // 26: tenki.cloud.workspace.v1beta1.DeleteSecretResponse.secret:type_name -> tenki.cloud.workspace.v1beta1.Secret
-	41, // 27: tenki.cloud.workspace.v1beta1.SecretAccessPolicy.rules:type_name -> tenki.cloud.workspace.v1beta1.SecretRequestRule
-	42, // 28: tenki.cloud.workspace.v1beta1.SecretAccessPolicy.created_at:type_name -> google.protobuf.Timestamp
-	42, // 29: tenki.cloud.workspace.v1beta1.SecretAccessPolicy.updated_at:type_name -> google.protobuf.Timestamp
-	42, // 30: tenki.cloud.workspace.v1beta1.SecretAccessPolicy.deleted_at:type_name -> google.protobuf.Timestamp
-	41, // 31: tenki.cloud.workspace.v1beta1.CreateSecretPolicyRequest.rules:type_name -> tenki.cloud.workspace.v1beta1.SecretRequestRule
-	30, // 32: tenki.cloud.workspace.v1beta1.CreateSecretPolicyResponse.policy:type_name -> tenki.cloud.workspace.v1beta1.SecretAccessPolicy
-	41, // 33: tenki.cloud.workspace.v1beta1.UpdateSecretPolicyRequest.rules:type_name -> tenki.cloud.workspace.v1beta1.SecretRequestRule
-	30, // 34: tenki.cloud.workspace.v1beta1.UpdateSecretPolicyResponse.policy:type_name -> tenki.cloud.workspace.v1beta1.SecretAccessPolicy
-	30, // 35: tenki.cloud.workspace.v1beta1.DeleteSecretPolicyResponse.policy:type_name -> tenki.cloud.workspace.v1beta1.SecretAccessPolicy
-	30, // 36: tenki.cloud.workspace.v1beta1.GetSecretPolicyResponse.policy:type_name -> tenki.cloud.workspace.v1beta1.SecretAccessPolicy
-	30, // 37: tenki.cloud.workspace.v1beta1.ListSecretPoliciesResponse.policies:type_name -> tenki.cloud.workspace.v1beta1.SecretAccessPolicy
-	31, // 38: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.CreateSecretPolicy:input_type -> tenki.cloud.workspace.v1beta1.CreateSecretPolicyRequest
-	33, // 39: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.UpdateSecretPolicy:input_type -> tenki.cloud.workspace.v1beta1.UpdateSecretPolicyRequest
-	37, // 40: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.GetSecretPolicy:input_type -> tenki.cloud.workspace.v1beta1.GetSecretPolicyRequest
-	39, // 41: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.ListSecretPolicies:input_type -> tenki.cloud.workspace.v1beta1.ListSecretPoliciesRequest
-	35, // 42: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.DeleteSecretPolicy:input_type -> tenki.cloud.workspace.v1beta1.DeleteSecretPolicyRequest
-	7,  // 43: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.CreateSecret:input_type -> tenki.cloud.workspace.v1beta1.CreateSecretRequest
-	9,  // 44: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.UpdateSecret:input_type -> tenki.cloud.workspace.v1beta1.UpdateSecretRequest
-	11, // 45: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.GetSecret:input_type -> tenki.cloud.workspace.v1beta1.GetSecretRequest
-	13, // 46: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.ListSecrets:input_type -> tenki.cloud.workspace.v1beta1.ListSecretsRequest
-	15, // 47: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.ListSecretRepositories:input_type -> tenki.cloud.workspace.v1beta1.ListSecretRepositoriesRequest
-	20, // 48: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.StartSecretImport:input_type -> tenki.cloud.workspace.v1beta1.StartSecretImportRequest
-	22, // 49: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.GetSecretImport:input_type -> tenki.cloud.workspace.v1beta1.GetSecretImportRequest
-	24, // 50: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.ListSecretVersions:input_type -> tenki.cloud.workspace.v1beta1.ListSecretVersionsRequest
-	26, // 51: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.RevokeSecret:input_type -> tenki.cloud.workspace.v1beta1.RevokeSecretRequest
-	28, // 52: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.DeleteSecret:input_type -> tenki.cloud.workspace.v1beta1.DeleteSecretRequest
-	32, // 53: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.CreateSecretPolicy:output_type -> tenki.cloud.workspace.v1beta1.CreateSecretPolicyResponse
-	34, // 54: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.UpdateSecretPolicy:output_type -> tenki.cloud.workspace.v1beta1.UpdateSecretPolicyResponse
-	38, // 55: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.GetSecretPolicy:output_type -> tenki.cloud.workspace.v1beta1.GetSecretPolicyResponse
-	40, // 56: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.ListSecretPolicies:output_type -> tenki.cloud.workspace.v1beta1.ListSecretPoliciesResponse
-	36, // 57: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.DeleteSecretPolicy:output_type -> tenki.cloud.workspace.v1beta1.DeleteSecretPolicyResponse
-	8,  // 58: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.CreateSecret:output_type -> tenki.cloud.workspace.v1beta1.CreateSecretResponse
-	10, // 59: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.UpdateSecret:output_type -> tenki.cloud.workspace.v1beta1.UpdateSecretResponse
-	12, // 60: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.GetSecret:output_type -> tenki.cloud.workspace.v1beta1.GetSecretResponse
-	14, // 61: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.ListSecrets:output_type -> tenki.cloud.workspace.v1beta1.ListSecretsResponse
-	16, // 62: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.ListSecretRepositories:output_type -> tenki.cloud.workspace.v1beta1.ListSecretRepositoriesResponse
-	21, // 63: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.StartSecretImport:output_type -> tenki.cloud.workspace.v1beta1.StartSecretImportResponse
-	23, // 64: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.GetSecretImport:output_type -> tenki.cloud.workspace.v1beta1.GetSecretImportResponse
-	25, // 65: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.ListSecretVersions:output_type -> tenki.cloud.workspace.v1beta1.ListSecretVersionsResponse
-	27, // 66: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.RevokeSecret:output_type -> tenki.cloud.workspace.v1beta1.RevokeSecretResponse
-	29, // 67: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.DeleteSecret:output_type -> tenki.cloud.workspace.v1beta1.DeleteSecretResponse
-	53, // [53:68] is the sub-list for method output_type
-	38, // [38:53] is the sub-list for method input_type
-	38, // [38:38] is the sub-list for extension type_name
-	38, // [38:38] is the sub-list for extension extendee
-	0,  // [0:38] is the sub-list for field type_name
+	47, // 21: tenki.cloud.workspace.v1beta1.SecretImport.push:type_name -> tenki.cloud.workspace.v1beta1.GithubImportPush
+	4,  // 22: tenki.cloud.workspace.v1beta1.SkippedSecret.code:type_name -> tenki.cloud.workspace.v1beta1.SkippedSecretCode
+	18, // 23: tenki.cloud.workspace.v1beta1.StartSecretImportResponse.secret_import:type_name -> tenki.cloud.workspace.v1beta1.SecretImport
+	18, // 24: tenki.cloud.workspace.v1beta1.ConfirmSecretImportPushResponse.secret_import:type_name -> tenki.cloud.workspace.v1beta1.SecretImport
+	48, // 25: tenki.cloud.workspace.v1beta1.CloseSecretImportRequest.cleanup:type_name -> tenki.cloud.workspace.v1beta1.GithubImportCleanup
+	49, // 26: tenki.cloud.workspace.v1beta1.CloseSecretImportRequest.push_failure:type_name -> tenki.cloud.workspace.v1beta1.GithubImportPushFailure
+	18, // 27: tenki.cloud.workspace.v1beta1.CloseSecretImportResponse.secret_import:type_name -> tenki.cloud.workspace.v1beta1.SecretImport
+	18, // 28: tenki.cloud.workspace.v1beta1.GetSecretImportResponse.secret_import:type_name -> tenki.cloud.workspace.v1beta1.SecretImport
+	6,  // 29: tenki.cloud.workspace.v1beta1.ListSecretVersionsResponse.versions:type_name -> tenki.cloud.workspace.v1beta1.SecretVersion
+	5,  // 30: tenki.cloud.workspace.v1beta1.RevokeSecretResponse.secret:type_name -> tenki.cloud.workspace.v1beta1.Secret
+	5,  // 31: tenki.cloud.workspace.v1beta1.DeleteSecretResponse.secret:type_name -> tenki.cloud.workspace.v1beta1.Secret
+	45, // 32: tenki.cloud.workspace.v1beta1.SecretAccessPolicy.rules:type_name -> tenki.cloud.workspace.v1beta1.SecretRequestRule
+	46, // 33: tenki.cloud.workspace.v1beta1.SecretAccessPolicy.created_at:type_name -> google.protobuf.Timestamp
+	46, // 34: tenki.cloud.workspace.v1beta1.SecretAccessPolicy.updated_at:type_name -> google.protobuf.Timestamp
+	46, // 35: tenki.cloud.workspace.v1beta1.SecretAccessPolicy.deleted_at:type_name -> google.protobuf.Timestamp
+	45, // 36: tenki.cloud.workspace.v1beta1.CreateSecretPolicyRequest.rules:type_name -> tenki.cloud.workspace.v1beta1.SecretRequestRule
+	34, // 37: tenki.cloud.workspace.v1beta1.CreateSecretPolicyResponse.policy:type_name -> tenki.cloud.workspace.v1beta1.SecretAccessPolicy
+	45, // 38: tenki.cloud.workspace.v1beta1.UpdateSecretPolicyRequest.rules:type_name -> tenki.cloud.workspace.v1beta1.SecretRequestRule
+	34, // 39: tenki.cloud.workspace.v1beta1.UpdateSecretPolicyResponse.policy:type_name -> tenki.cloud.workspace.v1beta1.SecretAccessPolicy
+	34, // 40: tenki.cloud.workspace.v1beta1.DeleteSecretPolicyResponse.policy:type_name -> tenki.cloud.workspace.v1beta1.SecretAccessPolicy
+	34, // 41: tenki.cloud.workspace.v1beta1.GetSecretPolicyResponse.policy:type_name -> tenki.cloud.workspace.v1beta1.SecretAccessPolicy
+	34, // 42: tenki.cloud.workspace.v1beta1.ListSecretPoliciesResponse.policies:type_name -> tenki.cloud.workspace.v1beta1.SecretAccessPolicy
+	35, // 43: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.CreateSecretPolicy:input_type -> tenki.cloud.workspace.v1beta1.CreateSecretPolicyRequest
+	37, // 44: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.UpdateSecretPolicy:input_type -> tenki.cloud.workspace.v1beta1.UpdateSecretPolicyRequest
+	41, // 45: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.GetSecretPolicy:input_type -> tenki.cloud.workspace.v1beta1.GetSecretPolicyRequest
+	43, // 46: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.ListSecretPolicies:input_type -> tenki.cloud.workspace.v1beta1.ListSecretPoliciesRequest
+	39, // 47: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.DeleteSecretPolicy:input_type -> tenki.cloud.workspace.v1beta1.DeleteSecretPolicyRequest
+	7,  // 48: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.CreateSecret:input_type -> tenki.cloud.workspace.v1beta1.CreateSecretRequest
+	9,  // 49: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.UpdateSecret:input_type -> tenki.cloud.workspace.v1beta1.UpdateSecretRequest
+	11, // 50: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.GetSecret:input_type -> tenki.cloud.workspace.v1beta1.GetSecretRequest
+	13, // 51: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.ListSecrets:input_type -> tenki.cloud.workspace.v1beta1.ListSecretsRequest
+	15, // 52: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.ListSecretRepositories:input_type -> tenki.cloud.workspace.v1beta1.ListSecretRepositoriesRequest
+	20, // 53: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.StartSecretImport:input_type -> tenki.cloud.workspace.v1beta1.StartSecretImportRequest
+	22, // 54: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.ConfirmSecretImportPush:input_type -> tenki.cloud.workspace.v1beta1.ConfirmSecretImportPushRequest
+	24, // 55: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.CloseSecretImport:input_type -> tenki.cloud.workspace.v1beta1.CloseSecretImportRequest
+	26, // 56: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.GetSecretImport:input_type -> tenki.cloud.workspace.v1beta1.GetSecretImportRequest
+	28, // 57: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.ListSecretVersions:input_type -> tenki.cloud.workspace.v1beta1.ListSecretVersionsRequest
+	30, // 58: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.RevokeSecret:input_type -> tenki.cloud.workspace.v1beta1.RevokeSecretRequest
+	32, // 59: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.DeleteSecret:input_type -> tenki.cloud.workspace.v1beta1.DeleteSecretRequest
+	36, // 60: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.CreateSecretPolicy:output_type -> tenki.cloud.workspace.v1beta1.CreateSecretPolicyResponse
+	38, // 61: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.UpdateSecretPolicy:output_type -> tenki.cloud.workspace.v1beta1.UpdateSecretPolicyResponse
+	42, // 62: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.GetSecretPolicy:output_type -> tenki.cloud.workspace.v1beta1.GetSecretPolicyResponse
+	44, // 63: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.ListSecretPolicies:output_type -> tenki.cloud.workspace.v1beta1.ListSecretPoliciesResponse
+	40, // 64: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.DeleteSecretPolicy:output_type -> tenki.cloud.workspace.v1beta1.DeleteSecretPolicyResponse
+	8,  // 65: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.CreateSecret:output_type -> tenki.cloud.workspace.v1beta1.CreateSecretResponse
+	10, // 66: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.UpdateSecret:output_type -> tenki.cloud.workspace.v1beta1.UpdateSecretResponse
+	12, // 67: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.GetSecret:output_type -> tenki.cloud.workspace.v1beta1.GetSecretResponse
+	14, // 68: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.ListSecrets:output_type -> tenki.cloud.workspace.v1beta1.ListSecretsResponse
+	16, // 69: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.ListSecretRepositories:output_type -> tenki.cloud.workspace.v1beta1.ListSecretRepositoriesResponse
+	21, // 70: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.StartSecretImport:output_type -> tenki.cloud.workspace.v1beta1.StartSecretImportResponse
+	23, // 71: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.ConfirmSecretImportPush:output_type -> tenki.cloud.workspace.v1beta1.ConfirmSecretImportPushResponse
+	25, // 72: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.CloseSecretImport:output_type -> tenki.cloud.workspace.v1beta1.CloseSecretImportResponse
+	27, // 73: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.GetSecretImport:output_type -> tenki.cloud.workspace.v1beta1.GetSecretImportResponse
+	29, // 74: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.ListSecretVersions:output_type -> tenki.cloud.workspace.v1beta1.ListSecretVersionsResponse
+	31, // 75: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.RevokeSecret:output_type -> tenki.cloud.workspace.v1beta1.RevokeSecretResponse
+	33, // 76: tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.DeleteSecret:output_type -> tenki.cloud.workspace.v1beta1.DeleteSecretResponse
+	60, // [60:77] is the sub-list for method output_type
+	43, // [43:60] is the sub-list for method input_type
+	43, // [43:43] is the sub-list for extension type_name
+	43, // [43:43] is the sub-list for extension extendee
+	0,  // [0:43] is the sub-list for field type_name
 }
 
 func init() { file_tenki_cloud_workspace_v1beta1_secrets_proto_init() }
@@ -3196,17 +3473,18 @@ func file_tenki_cloud_workspace_v1beta1_secrets_proto_init() {
 	if File_tenki_cloud_workspace_v1beta1_secrets_proto != nil {
 		return
 	}
+	file_tenki_cloud_workspace_v1beta1_github_import_proto_init()
 	file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[2].OneofWrappers = []any{}
 	file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[4].OneofWrappers = []any{}
 	file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[8].OneofWrappers = []any{}
-	file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[21].OneofWrappers = []any{}
+	file_tenki_cloud_workspace_v1beta1_secrets_proto_msgTypes[25].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDesc), len(file_tenki_cloud_workspace_v1beta1_secrets_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   37,
+			NumMessages:   41,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

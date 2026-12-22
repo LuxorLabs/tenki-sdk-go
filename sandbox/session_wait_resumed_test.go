@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -65,179 +66,187 @@ func newWaitResumedSession(client *Client) *Session {
 func TestWaitResumedReachesRunning(t *testing.T) {
 	t.Parallel()
 
-	handler := &waitResumedHandler{states: []sandboxv1.SessionState{
-		sandboxv1.SessionState_SESSION_STATE_RESUMING,
-		sandboxv1.SessionState_SESSION_STATE_RUNNING,
-	}}
-	server, client := newWaitSessionTestServer(t, handler)
-	defer server.Close()
+	synctest.Test(t, func(t *testing.T) {
+		handler := &waitResumedHandler{states: []sandboxv1.SessionState{
+			sandboxv1.SessionState_SESSION_STATE_RESUMING,
+			sandboxv1.SessionState_SESSION_STATE_RUNNING,
+		}}
+		client := newMemoryTestClient(t, handler, nil)
 
-	session := newWaitResumedSession(client)
-	if err := session.WaitResumed(context.Background(), 10*time.Second); err != nil {
-		t.Fatalf("WaitResumed: %v", err)
-	}
-	if session.State != SessionStateRunning {
-		t.Fatalf("state = %s, want %s", session.State, SessionStateRunning)
-	}
+		session := newWaitResumedSession(client)
+		if err := session.WaitResumed(context.Background(), 10*time.Second); err != nil {
+			t.Fatalf("WaitResumed: %v", err)
+		}
+		if session.State != SessionStateRunning {
+			t.Fatalf("state = %s, want %s", session.State, SessionStateRunning)
+		}
+	})
 }
 
 func TestWaitResumedTreatsConcurrentPauseAsLanded(t *testing.T) {
 	t.Parallel()
 
-	handler := &waitResumedHandler{states: []sandboxv1.SessionState{
-		sandboxv1.SessionState_SESSION_STATE_RESUMING,
-		sandboxv1.SessionState_SESSION_STATE_PAUSING,
-		sandboxv1.SessionState_SESSION_STATE_PAUSED,
-	}}
-	server, client := newWaitSessionTestServer(t, handler)
-	defer server.Close()
+	synctest.Test(t, func(t *testing.T) {
+		handler := &waitResumedHandler{states: []sandboxv1.SessionState{
+			sandboxv1.SessionState_SESSION_STATE_RESUMING,
+			sandboxv1.SessionState_SESSION_STATE_PAUSING,
+			sandboxv1.SessionState_SESSION_STATE_PAUSED,
+		}}
+		client := newMemoryTestClient(t, handler, nil)
 
-	session := newWaitResumedSession(client)
-	if err := session.WaitResumed(context.Background(), 10*time.Second); err != nil {
-		t.Fatalf("WaitResumed: %v", err)
-	}
-	if session.State != SessionStatePausing {
-		t.Fatalf("state = %s, want %s", session.State, SessionStatePausing)
-	}
+		session := newWaitResumedSession(client)
+		if err := session.WaitResumed(context.Background(), 10*time.Second); err != nil {
+			t.Fatalf("WaitResumed: %v", err)
+		}
+		if session.State != SessionStatePausing {
+			t.Fatalf("state = %s, want %s", session.State, SessionStatePausing)
+		}
+	})
 }
 
 func TestWaitResumedIgnoresStalePausingReadBeforeResuming(t *testing.T) {
 	t.Parallel()
 
-	handler := &waitResumedHandler{
-		states: []sandboxv1.SessionState{
-			sandboxv1.SessionState_SESSION_STATE_PAUSING,
-			sandboxv1.SessionState_SESSION_STATE_RESUMING,
-			sandboxv1.SessionState_SESSION_STATE_PAUSED,
-		},
-		pausedAts:       []time.Time{waitResumedPausedAt, waitResumedPausedAt, waitResumedPausedAt},
-		lastResumeError: "restore failed",
-	}
-	server, client := newWaitSessionTestServer(t, handler)
-	defer server.Close()
+	synctest.Test(t, func(t *testing.T) {
+		handler := &waitResumedHandler{
+			states: []sandboxv1.SessionState{
+				sandboxv1.SessionState_SESSION_STATE_PAUSING,
+				sandboxv1.SessionState_SESSION_STATE_RESUMING,
+				sandboxv1.SessionState_SESSION_STATE_PAUSED,
+			},
+			pausedAts:       []time.Time{waitResumedPausedAt, waitResumedPausedAt, waitResumedPausedAt},
+			lastResumeError: "restore failed",
+		}
+		client := newMemoryTestClient(t, handler, nil)
 
-	err := newWaitResumedSession(client).WaitResumed(context.Background(), 10*time.Second)
-	if !errors.Is(err, ErrResumeFailed) {
-		t.Fatalf("WaitResumed error = %v, want ErrResumeFailed", err)
-	}
+		err := newWaitResumedSession(client).WaitResumed(context.Background(), 10*time.Second)
+		if !errors.Is(err, ErrResumeFailed) {
+			t.Fatalf("WaitResumed error = %v, want ErrResumeFailed", err)
+		}
+	})
 }
 
 func TestWaitResumedTreatsPauseBetweenPollsAsLanded(t *testing.T) {
 	t.Parallel()
 
-	handler := &waitResumedHandler{
-		states: []sandboxv1.SessionState{
-			sandboxv1.SessionState_SESSION_STATE_RESUMING,
-			sandboxv1.SessionState_SESSION_STATE_PAUSED,
-		},
-		pausedAts: []time.Time{waitResumedPausedAt, waitResumedPausedAt.Add(time.Hour)},
-	}
-	server, client := newWaitSessionTestServer(t, handler)
-	defer server.Close()
+	synctest.Test(t, func(t *testing.T) {
+		handler := &waitResumedHandler{
+			states: []sandboxv1.SessionState{
+				sandboxv1.SessionState_SESSION_STATE_RESUMING,
+				sandboxv1.SessionState_SESSION_STATE_PAUSED,
+			},
+			pausedAts: []time.Time{waitResumedPausedAt, waitResumedPausedAt.Add(time.Hour)},
+		}
+		client := newMemoryTestClient(t, handler, nil)
 
-	session := newWaitResumedSession(client)
-	if err := session.WaitResumed(context.Background(), 10*time.Second); err != nil {
-		t.Fatalf("WaitResumed: %v", err)
-	}
-	if session.State != SessionStatePaused {
-		t.Fatalf("state = %s, want %s", session.State, SessionStatePaused)
-	}
+		session := newWaitResumedSession(client)
+		if err := session.WaitResumed(context.Background(), 10*time.Second); err != nil {
+			t.Fatalf("WaitResumed: %v", err)
+		}
+		if session.State != SessionStatePaused {
+			t.Fatalf("state = %s, want %s", session.State, SessionStatePaused)
+		}
+	})
 }
 
 func TestWaitResumedReportsRevertAfterSnapshotMigrationAsFailure(t *testing.T) {
 	t.Parallel()
 
-	handler := &waitResumedHandler{
-		states: []sandboxv1.SessionState{
-			sandboxv1.SessionState_SESSION_STATE_RESUMING,
-			sandboxv1.SessionState_SESSION_STATE_PAUSED,
-		},
-		pausedAts:        []time.Time{waitResumedPausedAt, waitResumedPausedAt},
-		pauseSnapshotIDs: []string{"restored-snapshot", "migrated-snapshot"},
-	}
-	server, client := newWaitSessionTestServer(t, handler)
-	defer server.Close()
+	synctest.Test(t, func(t *testing.T) {
+		handler := &waitResumedHandler{
+			states: []sandboxv1.SessionState{
+				sandboxv1.SessionState_SESSION_STATE_RESUMING,
+				sandboxv1.SessionState_SESSION_STATE_PAUSED,
+			},
+			pausedAts:        []time.Time{waitResumedPausedAt, waitResumedPausedAt},
+			pauseSnapshotIDs: []string{"restored-snapshot", "migrated-snapshot"},
+		}
+		client := newMemoryTestClient(t, handler, nil)
 
-	session := newWaitResumedSession(client)
-	if err := session.WaitResumed(context.Background(), 10*time.Second); !errors.Is(err, ErrResumeFailed) {
-		t.Fatalf("WaitResumed error = %v, want ErrResumeFailed", err)
-	}
+		session := newWaitResumedSession(client)
+		if err := session.WaitResumed(context.Background(), 10*time.Second); !errors.Is(err, ErrResumeFailed) {
+			t.Fatalf("WaitResumed error = %v, want ErrResumeFailed", err)
+		}
+	})
 }
 
 func TestWaitResumedReturnsTypedFailureOnRevertToPaused(t *testing.T) {
 	t.Parallel()
 
-	restoreErr := "snapshot restore failed: reidentify guest network failed after 3 attempts: " +
-		"sh: 57: cannot create /etc/netplan/50-cloud-init.yaml: Structure needs cleaning"
-	handler := &waitResumedHandler{
-		states: []sandboxv1.SessionState{
-			sandboxv1.SessionState_SESSION_STATE_RESUMING,
-			sandboxv1.SessionState_SESSION_STATE_PAUSED,
-		},
-		pausedAts:       []time.Time{waitResumedPausedAt, waitResumedPausedAt},
-		lastResumeError: restoreErr,
-	}
-	server, client := newWaitSessionTestServer(t, handler)
-	defer server.Close()
+	synctest.Test(t, func(t *testing.T) {
+		restoreErr := "snapshot restore failed: reidentify guest network failed after 3 attempts: " +
+			"sh: 57: cannot create /etc/netplan/50-cloud-init.yaml: Structure needs cleaning"
+		handler := &waitResumedHandler{
+			states: []sandboxv1.SessionState{
+				sandboxv1.SessionState_SESSION_STATE_RESUMING,
+				sandboxv1.SessionState_SESSION_STATE_PAUSED,
+			},
+			pausedAts:       []time.Time{waitResumedPausedAt, waitResumedPausedAt},
+			lastResumeError: restoreErr,
+		}
+		client := newMemoryTestClient(t, handler, nil)
 
-	session := newWaitResumedSession(client)
-	err := session.WaitResumed(context.Background(), 10*time.Second)
-	if !errors.Is(err, ErrResumeFailed) {
-		t.Fatalf("WaitResumed error = %v, want ErrResumeFailed", err)
-	}
-	if !strings.Contains(err.Error(), restoreErr) {
-		t.Fatalf("error = %q, want last_resume_error included", err)
-	}
-	if session.State != SessionStatePaused {
-		t.Fatalf("state = %s, want %s", session.State, SessionStatePaused)
-	}
+		session := newWaitResumedSession(client)
+		err := session.WaitResumed(context.Background(), 10*time.Second)
+		if !errors.Is(err, ErrResumeFailed) {
+			t.Fatalf("WaitResumed error = %v, want ErrResumeFailed", err)
+		}
+		if !strings.Contains(err.Error(), restoreErr) {
+			t.Fatalf("error = %q, want last_resume_error included", err)
+		}
+		if session.State != SessionStatePaused {
+			t.Fatalf("state = %s, want %s", session.State, SessionStatePaused)
+		}
+	})
 }
 
 func TestWaitResumedToleratesStalePausedReadBeforeResuming(t *testing.T) {
 	t.Parallel()
 
-	// First read still shows the stale pre-resume PAUSED row (replica lag);
-	// WaitResumed must keep polling instead of reporting a resume failure.
-	handler := &waitResumedHandler{
-		states: []sandboxv1.SessionState{
-			sandboxv1.SessionState_SESSION_STATE_PAUSED,
-			sandboxv1.SessionState_SESSION_STATE_RESUMING,
-			sandboxv1.SessionState_SESSION_STATE_RUNNING,
-		},
-		lastResumeError: "error from a previous, unrelated resume attempt",
-	}
-	server, client := newWaitSessionTestServer(t, handler)
-	defer server.Close()
+	synctest.Test(t, func(t *testing.T) {
+		// First read still shows the stale pre-resume PAUSED row (replica lag);
+		// WaitResumed must keep polling instead of reporting a resume failure.
+		handler := &waitResumedHandler{
+			states: []sandboxv1.SessionState{
+				sandboxv1.SessionState_SESSION_STATE_PAUSED,
+				sandboxv1.SessionState_SESSION_STATE_RESUMING,
+				sandboxv1.SessionState_SESSION_STATE_RUNNING,
+			},
+			lastResumeError: "error from a previous, unrelated resume attempt",
+		}
+		client := newMemoryTestClient(t, handler, nil)
 
-	session := newWaitResumedSession(client)
-	if err := session.WaitResumed(context.Background(), 10*time.Second); err != nil {
-		t.Fatalf("WaitResumed: %v", err)
-	}
-	if session.State != SessionStateRunning {
-		t.Fatalf("state = %s, want %s", session.State, SessionStateRunning)
-	}
+		session := newWaitResumedSession(client)
+		if err := session.WaitResumed(context.Background(), 10*time.Second); err != nil {
+			t.Fatalf("WaitResumed: %v", err)
+		}
+		if session.State != SessionStateRunning {
+			t.Fatalf("state = %s, want %s", session.State, SessionStateRunning)
+		}
+	})
 }
 
 func TestWaitResumedFailsAfterGraceWithoutObservingResuming(t *testing.T) {
 	t.Parallel()
 
-	// The resume reverted before the first poll: RESUMING is never observed,
-	// but a stopped state persisting past the grace window is a real failure.
-	handler := &waitResumedHandler{
-		states:          []sandboxv1.SessionState{sandboxv1.SessionState_SESSION_STATE_PAUSED},
-		lastResumeError: "resume dispatch failed: host unreachable",
-	}
-	server, client := newWaitSessionTestServer(t, handler)
-	defer server.Close()
+	synctest.Test(t, func(t *testing.T) {
+		// The resume reverted before the first poll: RESUMING is never observed,
+		// but a stopped state persisting past the grace window is a real failure.
+		handler := &waitResumedHandler{
+			states:          []sandboxv1.SessionState{sandboxv1.SessionState_SESSION_STATE_PAUSED},
+			lastResumeError: "resume dispatch failed: host unreachable",
+		}
+		client := newMemoryTestClient(t, handler, nil)
 
-	session := newWaitResumedSession(client)
-	err := session.WaitResumed(context.Background(), 10*time.Second)
-	if !errors.Is(err, ErrResumeFailed) {
-		t.Fatalf("WaitResumed error = %v, want ErrResumeFailed", err)
-	}
-	if !strings.Contains(err.Error(), "host unreachable") {
-		t.Fatalf("error = %q, want last_resume_error included", err)
-	}
+		session := newWaitResumedSession(client)
+		err := session.WaitResumed(context.Background(), 10*time.Second)
+		if !errors.Is(err, ErrResumeFailed) {
+			t.Fatalf("WaitResumed error = %v, want ErrResumeFailed", err)
+		}
+		if !strings.Contains(err.Error(), "host unreachable") {
+			t.Fatalf("error = %q, want last_resume_error included", err)
+		}
+	})
 }
 
 func TestWaitResumedSurfacesTerminalState(t *testing.T) {

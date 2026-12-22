@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -100,6 +102,86 @@ func newControlTestClient(t *testing.T, handler sandboxv1connect.SandboxServiceH
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := client.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return client
+}
+
+// memoryTestOrigin is the origin newMemoryTestClient serves both the control plane and the data plane on.
+const memoryTestOrigin = "http://sandbox.test"
+
+// memoryListener hands out net.Pipe connections, so a synctest bubble reaches an http.Server without real sockets.
+type memoryListener struct {
+	conns     chan net.Conn
+	closed    chan struct{}
+	closeOnce sync.Once
+}
+
+func (l *memoryListener) Accept() (net.Conn, error) {
+	select {
+	case conn := <-l.conns:
+		return conn, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *memoryListener) Close() error {
+	l.closeOnce.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *memoryListener) Addr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)}
+}
+
+func (l *memoryListener) dial(ctx context.Context, _, _ string) (net.Conn, error) {
+	client, server := net.Pipe()
+	select {
+	case l.conns <- server:
+		return client, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// newMemoryTestClient serves the engine and, when not nil, the data plane over in-memory h2c; call it inside synctest.Test.
+func newMemoryTestClient(t *testing.T, engine sandboxv1connect.SandboxServiceHandler, dataPlane sandboxv1connect.SandboxSessionDataPlaneServiceHandler) *Client {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.Handle(sandboxv1connect.NewSandboxServiceHandler(engine))
+	if dataPlane != nil {
+		mux.Handle(sandboxv1connect.NewSandboxSessionDataPlaneServiceHandler(dataPlane))
+	}
+	listener := &memoryListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+	protocols := new(http.Protocols)
+	protocols.SetUnencryptedHTTP2(true)
+	server := &http.Server{Handler: mux, Protocols: protocols}
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+			t.Error(err)
+		}
+	}()
+	t.Cleanup(func() {
+		if err := server.Close(); err != nil {
+			t.Error(err)
+		}
+		<-served
+	})
+	httpClient := &http.Client{Transport: &http.Transport{Protocols: protocols, DialContext: listener.dial}}
+	client, err := New(WithAuthToken("tk_test_api_key"), WithBaseURL(memoryTestOrigin), WithHTTPClient(httpClient))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Pin the data-plane pool to the in-memory client; the extra reference keeps sessions from replacing it.
+	client.dataPlanePool = map[string]*sharedDataPlaneHTTPClient{memoryTestOrigin: {client: httpClient, references: 1}}
 	t.Cleanup(func() {
 		if err := client.Close(); err != nil {
 			t.Error(err)

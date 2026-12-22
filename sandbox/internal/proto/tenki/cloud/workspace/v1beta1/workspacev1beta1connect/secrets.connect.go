@@ -66,6 +66,12 @@ const (
 	// WorkspaceSecretsServiceStartSecretImportProcedure is the fully-qualified name of the
 	// WorkspaceSecretsService's StartSecretImport RPC.
 	WorkspaceSecretsServiceStartSecretImportProcedure = "/tenki.cloud.workspace.v1beta1.WorkspaceSecretsService/StartSecretImport"
+	// WorkspaceSecretsServiceConfirmSecretImportPushProcedure is the fully-qualified name of the
+	// WorkspaceSecretsService's ConfirmSecretImportPush RPC.
+	WorkspaceSecretsServiceConfirmSecretImportPushProcedure = "/tenki.cloud.workspace.v1beta1.WorkspaceSecretsService/ConfirmSecretImportPush"
+	// WorkspaceSecretsServiceCloseSecretImportProcedure is the fully-qualified name of the
+	// WorkspaceSecretsService's CloseSecretImport RPC.
+	WorkspaceSecretsServiceCloseSecretImportProcedure = "/tenki.cloud.workspace.v1beta1.WorkspaceSecretsService/CloseSecretImport"
 	// WorkspaceSecretsServiceGetSecretImportProcedure is the fully-qualified name of the
 	// WorkspaceSecretsService's GetSecretImport RPC.
 	WorkspaceSecretsServiceGetSecretImportProcedure = "/tenki.cloud.workspace.v1beta1.WorkspaceSecretsService/GetSecretImport"
@@ -93,8 +99,13 @@ type WorkspaceSecretsServiceClient interface {
 	GetSecret(context.Context, *connect.Request[v1beta1.GetSecretRequest]) (*connect.Response[v1beta1.GetSecretResponse], error)
 	ListSecrets(context.Context, *connect.Request[v1beta1.ListSecretsRequest]) (*connect.Response[v1beta1.ListSecretsResponse], error)
 	ListSecretRepositories(context.Context, *connect.Request[v1beta1.ListSecretRepositoriesRequest]) (*connect.Response[v1beta1.ListSecretRepositoriesResponse], error)
-	// Pushes a temporary branch whose workflow sends the repository's secrets back to Luxor.
+	// Registers an import whose temporary branch holds a workflow that sends the repository's secrets back to Luxor.
+	// Luxor pushes the branch unless the client pushes it (client_push).
 	StartSecretImport(context.Context, *connect.Request[v1beta1.StartSecretImportRequest]) (*connect.Response[v1beta1.StartSecretImportResponse], error)
+	// Reports that the client pushed the import's commit; Luxor accepts the workflow's secrets only after it.
+	ConfirmSecretImportPush(context.Context, *connect.Request[v1beta1.ConfirmSecretImportPushRequest]) (*connect.Response[v1beta1.ConfirmSecretImportPushResponse], error)
+	// Records how the client left the branch; a pending import is canceled.
+	CloseSecretImport(context.Context, *connect.Request[v1beta1.CloseSecretImportRequest]) (*connect.Response[v1beta1.CloseSecretImportResponse], error)
 	GetSecretImport(context.Context, *connect.Request[v1beta1.GetSecretImportRequest]) (*connect.Response[v1beta1.GetSecretImportResponse], error)
 	ListSecretVersions(context.Context, *connect.Request[v1beta1.ListSecretVersionsRequest]) (*connect.Response[v1beta1.ListSecretVersionsResponse], error)
 	RevokeSecret(context.Context, *connect.Request[v1beta1.RevokeSecretRequest]) (*connect.Response[v1beta1.RevokeSecretResponse], error)
@@ -179,6 +190,18 @@ func NewWorkspaceSecretsServiceClient(httpClient connect.HTTPClient, baseURL str
 			connect.WithSchema(workspaceSecretsServiceMethods.ByName("StartSecretImport")),
 			connect.WithClientOptions(opts...),
 		),
+		confirmSecretImportPush: connect.NewClient[v1beta1.ConfirmSecretImportPushRequest, v1beta1.ConfirmSecretImportPushResponse](
+			httpClient,
+			baseURL+WorkspaceSecretsServiceConfirmSecretImportPushProcedure,
+			connect.WithSchema(workspaceSecretsServiceMethods.ByName("ConfirmSecretImportPush")),
+			connect.WithClientOptions(opts...),
+		),
+		closeSecretImport: connect.NewClient[v1beta1.CloseSecretImportRequest, v1beta1.CloseSecretImportResponse](
+			httpClient,
+			baseURL+WorkspaceSecretsServiceCloseSecretImportProcedure,
+			connect.WithSchema(workspaceSecretsServiceMethods.ByName("CloseSecretImport")),
+			connect.WithClientOptions(opts...),
+		),
 		getSecretImport: connect.NewClient[v1beta1.GetSecretImportRequest, v1beta1.GetSecretImportResponse](
 			httpClient,
 			baseURL+WorkspaceSecretsServiceGetSecretImportProcedure,
@@ -208,21 +231,23 @@ func NewWorkspaceSecretsServiceClient(httpClient connect.HTTPClient, baseURL str
 
 // workspaceSecretsServiceClient implements WorkspaceSecretsServiceClient.
 type workspaceSecretsServiceClient struct {
-	createSecretPolicy     *connect.Client[v1beta1.CreateSecretPolicyRequest, v1beta1.CreateSecretPolicyResponse]
-	updateSecretPolicy     *connect.Client[v1beta1.UpdateSecretPolicyRequest, v1beta1.UpdateSecretPolicyResponse]
-	getSecretPolicy        *connect.Client[v1beta1.GetSecretPolicyRequest, v1beta1.GetSecretPolicyResponse]
-	listSecretPolicies     *connect.Client[v1beta1.ListSecretPoliciesRequest, v1beta1.ListSecretPoliciesResponse]
-	deleteSecretPolicy     *connect.Client[v1beta1.DeleteSecretPolicyRequest, v1beta1.DeleteSecretPolicyResponse]
-	createSecret           *connect.Client[v1beta1.CreateSecretRequest, v1beta1.CreateSecretResponse]
-	updateSecret           *connect.Client[v1beta1.UpdateSecretRequest, v1beta1.UpdateSecretResponse]
-	getSecret              *connect.Client[v1beta1.GetSecretRequest, v1beta1.GetSecretResponse]
-	listSecrets            *connect.Client[v1beta1.ListSecretsRequest, v1beta1.ListSecretsResponse]
-	listSecretRepositories *connect.Client[v1beta1.ListSecretRepositoriesRequest, v1beta1.ListSecretRepositoriesResponse]
-	startSecretImport      *connect.Client[v1beta1.StartSecretImportRequest, v1beta1.StartSecretImportResponse]
-	getSecretImport        *connect.Client[v1beta1.GetSecretImportRequest, v1beta1.GetSecretImportResponse]
-	listSecretVersions     *connect.Client[v1beta1.ListSecretVersionsRequest, v1beta1.ListSecretVersionsResponse]
-	revokeSecret           *connect.Client[v1beta1.RevokeSecretRequest, v1beta1.RevokeSecretResponse]
-	deleteSecret           *connect.Client[v1beta1.DeleteSecretRequest, v1beta1.DeleteSecretResponse]
+	createSecretPolicy      *connect.Client[v1beta1.CreateSecretPolicyRequest, v1beta1.CreateSecretPolicyResponse]
+	updateSecretPolicy      *connect.Client[v1beta1.UpdateSecretPolicyRequest, v1beta1.UpdateSecretPolicyResponse]
+	getSecretPolicy         *connect.Client[v1beta1.GetSecretPolicyRequest, v1beta1.GetSecretPolicyResponse]
+	listSecretPolicies      *connect.Client[v1beta1.ListSecretPoliciesRequest, v1beta1.ListSecretPoliciesResponse]
+	deleteSecretPolicy      *connect.Client[v1beta1.DeleteSecretPolicyRequest, v1beta1.DeleteSecretPolicyResponse]
+	createSecret            *connect.Client[v1beta1.CreateSecretRequest, v1beta1.CreateSecretResponse]
+	updateSecret            *connect.Client[v1beta1.UpdateSecretRequest, v1beta1.UpdateSecretResponse]
+	getSecret               *connect.Client[v1beta1.GetSecretRequest, v1beta1.GetSecretResponse]
+	listSecrets             *connect.Client[v1beta1.ListSecretsRequest, v1beta1.ListSecretsResponse]
+	listSecretRepositories  *connect.Client[v1beta1.ListSecretRepositoriesRequest, v1beta1.ListSecretRepositoriesResponse]
+	startSecretImport       *connect.Client[v1beta1.StartSecretImportRequest, v1beta1.StartSecretImportResponse]
+	confirmSecretImportPush *connect.Client[v1beta1.ConfirmSecretImportPushRequest, v1beta1.ConfirmSecretImportPushResponse]
+	closeSecretImport       *connect.Client[v1beta1.CloseSecretImportRequest, v1beta1.CloseSecretImportResponse]
+	getSecretImport         *connect.Client[v1beta1.GetSecretImportRequest, v1beta1.GetSecretImportResponse]
+	listSecretVersions      *connect.Client[v1beta1.ListSecretVersionsRequest, v1beta1.ListSecretVersionsResponse]
+	revokeSecret            *connect.Client[v1beta1.RevokeSecretRequest, v1beta1.RevokeSecretResponse]
+	deleteSecret            *connect.Client[v1beta1.DeleteSecretRequest, v1beta1.DeleteSecretResponse]
 }
 
 // CreateSecretPolicy calls
@@ -285,6 +310,17 @@ func (c *workspaceSecretsServiceClient) StartSecretImport(ctx context.Context, r
 	return c.startSecretImport.CallUnary(ctx, req)
 }
 
+// ConfirmSecretImportPush calls
+// tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.ConfirmSecretImportPush.
+func (c *workspaceSecretsServiceClient) ConfirmSecretImportPush(ctx context.Context, req *connect.Request[v1beta1.ConfirmSecretImportPushRequest]) (*connect.Response[v1beta1.ConfirmSecretImportPushResponse], error) {
+	return c.confirmSecretImportPush.CallUnary(ctx, req)
+}
+
+// CloseSecretImport calls tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.CloseSecretImport.
+func (c *workspaceSecretsServiceClient) CloseSecretImport(ctx context.Context, req *connect.Request[v1beta1.CloseSecretImportRequest]) (*connect.Response[v1beta1.CloseSecretImportResponse], error) {
+	return c.closeSecretImport.CallUnary(ctx, req)
+}
+
 // GetSecretImport calls tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.GetSecretImport.
 func (c *workspaceSecretsServiceClient) GetSecretImport(ctx context.Context, req *connect.Request[v1beta1.GetSecretImportRequest]) (*connect.Response[v1beta1.GetSecretImportResponse], error) {
 	return c.getSecretImport.CallUnary(ctx, req)
@@ -319,8 +355,13 @@ type WorkspaceSecretsServiceHandler interface {
 	GetSecret(context.Context, *connect.Request[v1beta1.GetSecretRequest]) (*connect.Response[v1beta1.GetSecretResponse], error)
 	ListSecrets(context.Context, *connect.Request[v1beta1.ListSecretsRequest]) (*connect.Response[v1beta1.ListSecretsResponse], error)
 	ListSecretRepositories(context.Context, *connect.Request[v1beta1.ListSecretRepositoriesRequest]) (*connect.Response[v1beta1.ListSecretRepositoriesResponse], error)
-	// Pushes a temporary branch whose workflow sends the repository's secrets back to Luxor.
+	// Registers an import whose temporary branch holds a workflow that sends the repository's secrets back to Luxor.
+	// Luxor pushes the branch unless the client pushes it (client_push).
 	StartSecretImport(context.Context, *connect.Request[v1beta1.StartSecretImportRequest]) (*connect.Response[v1beta1.StartSecretImportResponse], error)
+	// Reports that the client pushed the import's commit; Luxor accepts the workflow's secrets only after it.
+	ConfirmSecretImportPush(context.Context, *connect.Request[v1beta1.ConfirmSecretImportPushRequest]) (*connect.Response[v1beta1.ConfirmSecretImportPushResponse], error)
+	// Records how the client left the branch; a pending import is canceled.
+	CloseSecretImport(context.Context, *connect.Request[v1beta1.CloseSecretImportRequest]) (*connect.Response[v1beta1.CloseSecretImportResponse], error)
 	GetSecretImport(context.Context, *connect.Request[v1beta1.GetSecretImportRequest]) (*connect.Response[v1beta1.GetSecretImportResponse], error)
 	ListSecretVersions(context.Context, *connect.Request[v1beta1.ListSecretVersionsRequest]) (*connect.Response[v1beta1.ListSecretVersionsResponse], error)
 	RevokeSecret(context.Context, *connect.Request[v1beta1.RevokeSecretRequest]) (*connect.Response[v1beta1.RevokeSecretResponse], error)
@@ -400,6 +441,18 @@ func NewWorkspaceSecretsServiceHandler(svc WorkspaceSecretsServiceHandler, opts 
 		connect.WithSchema(workspaceSecretsServiceMethods.ByName("StartSecretImport")),
 		connect.WithHandlerOptions(opts...),
 	)
+	workspaceSecretsServiceConfirmSecretImportPushHandler := connect.NewUnaryHandler(
+		WorkspaceSecretsServiceConfirmSecretImportPushProcedure,
+		svc.ConfirmSecretImportPush,
+		connect.WithSchema(workspaceSecretsServiceMethods.ByName("ConfirmSecretImportPush")),
+		connect.WithHandlerOptions(opts...),
+	)
+	workspaceSecretsServiceCloseSecretImportHandler := connect.NewUnaryHandler(
+		WorkspaceSecretsServiceCloseSecretImportProcedure,
+		svc.CloseSecretImport,
+		connect.WithSchema(workspaceSecretsServiceMethods.ByName("CloseSecretImport")),
+		connect.WithHandlerOptions(opts...),
+	)
 	workspaceSecretsServiceGetSecretImportHandler := connect.NewUnaryHandler(
 		WorkspaceSecretsServiceGetSecretImportProcedure,
 		svc.GetSecretImport,
@@ -448,6 +501,10 @@ func NewWorkspaceSecretsServiceHandler(svc WorkspaceSecretsServiceHandler, opts 
 			workspaceSecretsServiceListSecretRepositoriesHandler.ServeHTTP(w, r)
 		case WorkspaceSecretsServiceStartSecretImportProcedure:
 			workspaceSecretsServiceStartSecretImportHandler.ServeHTTP(w, r)
+		case WorkspaceSecretsServiceConfirmSecretImportPushProcedure:
+			workspaceSecretsServiceConfirmSecretImportPushHandler.ServeHTTP(w, r)
+		case WorkspaceSecretsServiceCloseSecretImportProcedure:
+			workspaceSecretsServiceCloseSecretImportHandler.ServeHTTP(w, r)
 		case WorkspaceSecretsServiceGetSecretImportProcedure:
 			workspaceSecretsServiceGetSecretImportHandler.ServeHTTP(w, r)
 		case WorkspaceSecretsServiceListSecretVersionsProcedure:
@@ -507,6 +564,14 @@ func (UnimplementedWorkspaceSecretsServiceHandler) ListSecretRepositories(contex
 
 func (UnimplementedWorkspaceSecretsServiceHandler) StartSecretImport(context.Context, *connect.Request[v1beta1.StartSecretImportRequest]) (*connect.Response[v1beta1.StartSecretImportResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.StartSecretImport is not implemented"))
+}
+
+func (UnimplementedWorkspaceSecretsServiceHandler) ConfirmSecretImportPush(context.Context, *connect.Request[v1beta1.ConfirmSecretImportPushRequest]) (*connect.Response[v1beta1.ConfirmSecretImportPushResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.ConfirmSecretImportPush is not implemented"))
+}
+
+func (UnimplementedWorkspaceSecretsServiceHandler) CloseSecretImport(context.Context, *connect.Request[v1beta1.CloseSecretImportRequest]) (*connect.Response[v1beta1.CloseSecretImportResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.cloud.workspace.v1beta1.WorkspaceSecretsService.CloseSecretImport is not implemented"))
 }
 
 func (UnimplementedWorkspaceSecretsServiceHandler) GetSecretImport(context.Context, *connect.Request[v1beta1.GetSecretImportRequest]) (*connect.Response[v1beta1.GetSecretImportResponse], error) {

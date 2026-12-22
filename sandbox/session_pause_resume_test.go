@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -78,26 +79,27 @@ func shrinkResumeRetry(t *testing.T, budget, initial, maxDelay time.Duration) {
 func TestPauseRequestsAsyncAndPollsUntilPaused(t *testing.T) {
 	t.Parallel()
 
-	handler := &lifecycleHandler{
-		pauseState: sandboxv1.SessionState_SESSION_STATE_PAUSING,
-		waitResumedHandler: waitResumedHandler{states: []sandboxv1.SessionState{
-			sandboxv1.SessionState_SESSION_STATE_PAUSING,
-			sandboxv1.SessionState_SESSION_STATE_PAUSED,
-		}},
-	}
-	server, client := newWaitSessionTestServer(t, handler)
-	defer server.Close()
+	synctest.Test(t, func(t *testing.T) {
+		handler := &lifecycleHandler{
+			pauseState: sandboxv1.SessionState_SESSION_STATE_PAUSING,
+			waitResumedHandler: waitResumedHandler{states: []sandboxv1.SessionState{
+				sandboxv1.SessionState_SESSION_STATE_PAUSING,
+				sandboxv1.SessionState_SESSION_STATE_PAUSED,
+			}},
+		}
+		client := newMemoryTestClient(t, handler, nil)
 
-	session := newLifecycleSession(client, sandboxv1.SessionState_SESSION_STATE_RUNNING)
-	if err := session.Pause(context.Background()); err != nil {
-		t.Fatalf("Pause: %v", err)
-	}
-	if !handler.pauseAsync.Load() {
-		t.Fatal("Pause sent async=false and held the RPC open")
-	}
-	if session.State != SessionStatePaused || handler.getCalls.Load() != 2 {
-		t.Fatalf("state = %s after %d polls, want PAUSED after 2", session.State, handler.getCalls.Load())
-	}
+		session := newLifecycleSession(client, sandboxv1.SessionState_SESSION_STATE_RUNNING)
+		if err := session.Pause(context.Background()); err != nil {
+			t.Fatalf("Pause: %v", err)
+		}
+		if !handler.pauseAsync.Load() {
+			t.Fatal("Pause sent async=false and held the RPC open")
+		}
+		if session.State != SessionStatePaused || handler.getCalls.Load() != 2 {
+			t.Fatalf("state = %s after %d polls, want PAUSED after 2", session.State, handler.getCalls.Load())
+		}
+	})
 }
 
 func TestPauseSkipsPollingWhenHostPausedSynchronously(t *testing.T) {
@@ -122,40 +124,42 @@ func TestPauseSkipsPollingWhenHostPausedSynchronously(t *testing.T) {
 func TestPauseSurfacesRollbackAsPauseFailed(t *testing.T) {
 	t.Parallel()
 
-	handler := &lifecycleHandler{
-		pauseState: sandboxv1.SessionState_SESSION_STATE_PAUSING,
-		waitResumedHandler: waitResumedHandler{states: []sandboxv1.SessionState{
-			sandboxv1.SessionState_SESSION_STATE_PAUSING,
-			sandboxv1.SessionState_SESSION_STATE_RUNNING,
-		}},
-	}
-	server, client := newWaitSessionTestServer(t, handler)
-	defer server.Close()
+	synctest.Test(t, func(t *testing.T) {
+		handler := &lifecycleHandler{
+			pauseState: sandboxv1.SessionState_SESSION_STATE_PAUSING,
+			waitResumedHandler: waitResumedHandler{states: []sandboxv1.SessionState{
+				sandboxv1.SessionState_SESSION_STATE_PAUSING,
+				sandboxv1.SessionState_SESSION_STATE_RUNNING,
+			}},
+		}
+		client := newMemoryTestClient(t, handler, nil)
 
-	err := newLifecycleSession(client, sandboxv1.SessionState_SESSION_STATE_RUNNING).Pause(context.Background())
-	if !errors.Is(err, ErrPauseFailed) {
-		t.Fatalf("Pause error = %v, want ErrPauseFailed", err)
-	}
+		err := newLifecycleSession(client, sandboxv1.SessionState_SESSION_STATE_RUNNING).Pause(context.Background())
+		if !errors.Is(err, ErrPauseFailed) {
+			t.Fatalf("Pause error = %v, want ErrPauseFailed", err)
+		}
+	})
 }
 
 func TestPauseKeepsPollingThroughTransientUnavailable(t *testing.T) {
 	t.Parallel()
 
-	handler := &lifecycleHandler{
-		pauseState:         sandboxv1.SessionState_SESSION_STATE_PAUSING,
-		pollErrs:           []error{connect.NewError(connect.CodeUnavailable, errors.New("HTTP status 503 Service Unavailable"))},
-		waitResumedHandler: waitResumedHandler{states: []sandboxv1.SessionState{sandboxv1.SessionState_SESSION_STATE_PAUSED}},
-	}
-	server, client := newWaitSessionTestServer(t, handler)
-	defer server.Close()
+	synctest.Test(t, func(t *testing.T) {
+		handler := &lifecycleHandler{
+			pauseState:         sandboxv1.SessionState_SESSION_STATE_PAUSING,
+			pollErrs:           []error{connect.NewError(connect.CodeUnavailable, errors.New("HTTP status 503 Service Unavailable"))},
+			waitResumedHandler: waitResumedHandler{states: []sandboxv1.SessionState{sandboxv1.SessionState_SESSION_STATE_PAUSED}},
+		}
+		client := newMemoryTestClient(t, handler, nil)
 
-	session := newLifecycleSession(client, sandboxv1.SessionState_SESSION_STATE_RUNNING)
-	if err := session.Pause(context.Background()); err != nil {
-		t.Fatalf("Pause: %v", err)
-	}
-	if session.State != SessionStatePaused || handler.pollCalls.Load() != 2 {
-		t.Fatalf("state = %s after %d polls, want PAUSED after 2", session.State, handler.pollCalls.Load())
-	}
+		session := newLifecycleSession(client, sandboxv1.SessionState_SESSION_STATE_RUNNING)
+		if err := session.Pause(context.Background()); err != nil {
+			t.Fatalf("Pause: %v", err)
+		}
+		if session.State != SessionStatePaused || handler.pollCalls.Load() != 2 {
+			t.Fatalf("state = %s after %d polls, want PAUSED after 2", session.State, handler.pollCalls.Load())
+		}
+	})
 }
 
 func TestPauseFailsOnNonTransientPollError(t *testing.T) {
@@ -217,23 +221,25 @@ func TestResumeRetriesWhilePausedSourceTearsDown(t *testing.T) {
 
 func TestResumeReturnsLastUnavailableAfterBudget(t *testing.T) {
 	shrinkResumeRetry(t, 200*time.Millisecond, 10*time.Millisecond, 40*time.Millisecond)
-	handler := &lifecycleHandler{resumeErrs: []error{errPausedSourceTearingDown()}}
-	server, client := newWaitSessionTestServer(t, handler)
-	defer server.Close()
+	synctest.Test(t, func(t *testing.T) {
+		handler := &lifecycleHandler{resumeErrs: []error{errPausedSourceTearingDown()}}
+		client := newMemoryTestClient(t, handler, nil)
 
-	start := time.Now()
-	err := newLifecycleSession(client, sandboxv1.SessionState_SESSION_STATE_PAUSED).Resume(context.Background())
-	elapsed := time.Since(start)
-	var unavailable *UnavailableError
-	if !errors.As(err, &unavailable) || !strings.Contains(err.Error(), "torn down") {
-		t.Fatalf("Resume error = %v, want the last *UnavailableError", err)
-	}
-	if calls := handler.resumeCalls.Load(); calls < 3 {
-		t.Fatalf("resume calls = %d, want retries within the budget", calls)
-	}
-	if elapsed < 200*time.Millisecond || elapsed > 2*time.Second {
-		t.Fatalf("Resume gave up after %s, want about the 200ms budget", elapsed)
-	}
+		start := time.Now()
+		err := newLifecycleSession(client, sandboxv1.SessionState_SESSION_STATE_PAUSED).Resume(context.Background())
+		elapsed := time.Since(start)
+		var unavailable *UnavailableError
+		if !errors.As(err, &unavailable) || !strings.Contains(err.Error(), "torn down") {
+			t.Fatalf("Resume error = %v, want the last *UnavailableError", err)
+		}
+		// Retries at 0, 10, 30, 70, 110, 150, 190 and, capped by the budget, 200ms.
+		if calls := handler.resumeCalls.Load(); calls != 8 {
+			t.Fatalf("resume calls = %d, want 8 within the budget", calls)
+		}
+		if elapsed != 200*time.Millisecond {
+			t.Fatalf("Resume gave up after %s, want the 200ms budget", elapsed)
+		}
+	})
 }
 
 func TestResumeReturnsOtherErrorsWithoutRetry(t *testing.T) {
@@ -268,34 +274,36 @@ func TestResumeReturnsOtherErrorsWithoutRetry(t *testing.T) {
 
 func TestResumeHonoursCancellationWhileBackingOff(t *testing.T) {
 	shrinkResumeRetry(t, time.Minute, time.Minute, time.Minute)
-	handler := &lifecycleHandler{resumeErrs: []error{errPausedSourceTearingDown()}}
-	server, client := newWaitSessionTestServer(t, handler)
-	defer server.Close()
+	synctest.Test(t, func(t *testing.T) {
+		handler := &lifecycleHandler{resumeErrs: []error{errPausedSourceTearingDown()}}
+		client := newMemoryTestClient(t, handler, nil)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	err := newLifecycleSession(client, sandboxv1.SessionState_SESSION_STATE_PAUSED).Resume(ctx)
-	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Second {
-		t.Fatalf("Resume error = %v after %s, want prompt context deadline", err, time.Since(start))
-	}
-	if calls := handler.resumeCalls.Load(); calls != 1 {
-		t.Fatalf("resume calls = %d, want 1", calls)
-	}
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		err := newLifecycleSession(client, sandboxv1.SessionState_SESSION_STATE_PAUSED).Resume(ctx)
+		if elapsed := time.Since(start); !errors.Is(err, context.DeadlineExceeded) || elapsed != 100*time.Millisecond {
+			t.Fatalf("Resume error = %v after %s, want the context deadline at 100ms", err, elapsed)
+		}
+		if calls := handler.resumeCalls.Load(); calls != 1 {
+			t.Fatalf("resume calls = %d, want 1", calls)
+		}
+	})
 }
 
 func TestWaitResumedToleratesTransientPollFailure(t *testing.T) {
-	handler := &lifecycleHandler{
-		pollErrs:           []error{connect.NewError(connect.CodeUnavailable, errors.New("gateway unavailable"))},
-		waitResumedHandler: waitResumedHandler{states: []sandboxv1.SessionState{sandboxv1.SessionState_SESSION_STATE_RESUMING, sandboxv1.SessionState_SESSION_STATE_RUNNING}},
-	}
-	server, client := newWaitSessionTestServer(t, handler)
-	defer server.Close()
-	session := newLifecycleSession(client, sandboxv1.SessionState_SESSION_STATE_PAUSED)
-	if err := session.WaitResumed(context.Background(), time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	if session.State != SessionStateRunning || handler.pollCalls.Load() < 3 {
-		t.Fatalf("state = %s after %d polls, want RUNNING after a failed poll", session.State, handler.pollCalls.Load())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		handler := &lifecycleHandler{
+			pollErrs:           []error{connect.NewError(connect.CodeUnavailable, errors.New("gateway unavailable"))},
+			waitResumedHandler: waitResumedHandler{states: []sandboxv1.SessionState{sandboxv1.SessionState_SESSION_STATE_RESUMING, sandboxv1.SessionState_SESSION_STATE_RUNNING}},
+		}
+		client := newMemoryTestClient(t, handler, nil)
+		session := newLifecycleSession(client, sandboxv1.SessionState_SESSION_STATE_PAUSED)
+		if err := session.WaitResumed(context.Background(), time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if session.State != SessionStateRunning || handler.pollCalls.Load() < 3 {
+			t.Fatalf("state = %s after %d polls, want RUNNING after a failed poll", session.State, handler.pollCalls.Load())
+		}
+	})
 }

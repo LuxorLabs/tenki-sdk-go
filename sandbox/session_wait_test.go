@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -658,22 +659,23 @@ func TestWaitReadyPollRecoversTransientErrors(t *testing.T) {
 			if code == connect.CodeInternal {
 				message = "stream closed with error code NGHTTP2_INTERNAL_ERROR"
 			}
-			h := &recoveringWaitHandler{waitSessionHandler: waitSessionHandler{waitErr: connect.NewError(connect.CodeUnavailable, errors.New("temporary"))}, firstPollError: connect.NewError(code, errors.New(message))}
-			server, client := newWaitSessionTestServer(t, h)
-			defer server.Close()
-			session := newSession(client, &sandboxv1.SandboxSession{Id: "session-1", State: sandboxv1.SessionState_SESSION_STATE_CREATING})
-			err := session.WaitReady(context.Background(), 2*time.Second)
-			recover := code == connect.CodeNotFound || code == connect.CodeUnavailable || code == connect.CodeDeadlineExceeded || code == connect.CodeInternal
-			if recover {
-				if err != nil {
-					t.Fatal(err)
+			synctest.Test(t, func(t *testing.T) {
+				h := &recoveringWaitHandler{waitSessionHandler: waitSessionHandler{waitErr: connect.NewError(connect.CodeUnavailable, errors.New("temporary"))}, firstPollError: connect.NewError(code, errors.New(message))}
+				client := newMemoryTestClient(t, h, nil)
+				session := newSession(client, &sandboxv1.SandboxSession{Id: "session-1", State: sandboxv1.SessionState_SESSION_STATE_CREATING})
+				err := session.WaitReady(context.Background(), 2*time.Second)
+				recover := code == connect.CodeNotFound || code == connect.CodeUnavailable || code == connect.CodeDeadlineExceeded || code == connect.CodeInternal
+				if recover {
+					if err != nil {
+						t.Fatal(err)
+					}
+					if h.pollCalls.Load() != 2 || !session.State.IsReady() {
+						t.Fatal("expected second poll to reach ready")
+					}
+				} else if err == nil || h.pollCalls.Load() != 1 {
+					t.Fatal("expected immediate poll failure")
 				}
-				if h.pollCalls.Load() != 2 || !session.State.IsReady() {
-					t.Fatal("expected second poll to reach ready")
-				}
-			} else if err == nil || h.pollCalls.Load() != 1 {
-				t.Fatal("expected immediate poll failure")
-			}
+			})
 		})
 	}
 }
@@ -704,32 +706,34 @@ func (h *stalledPollHandler) GetSession(ctx context.Context, _ *connect.Request[
 }
 
 func TestWaitReadyPollStaysWithinBudget(t *testing.T) {
-	h := &stalledPollHandler{waitSessionHandler: waitSessionHandler{waitErr: connect.NewError(connect.CodeUnavailable, errors.New("temporary"))}}
-	server, client := newWaitSessionTestServer(t, h)
-	defer server.Close()
-	session := newSession(client, &sandboxv1.SandboxSession{Id: "session-1", State: sandboxv1.SessionState_SESSION_STATE_CREATING})
-	start := time.Now()
-	err := session.WaitReady(context.Background(), 300*time.Millisecond)
-	if err == nil || !strings.Contains(err.Error(), "last error") {
-		t.Fatalf("err = %v, want timeout with last poll error", err)
-	}
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
-		t.Fatalf("WaitReady took %s with a 300ms budget", elapsed)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := &stalledPollHandler{waitSessionHandler: waitSessionHandler{waitErr: connect.NewError(connect.CodeUnavailable, errors.New("temporary"))}}
+		client := newMemoryTestClient(t, h, nil)
+		session := newSession(client, &sandboxv1.SandboxSession{Id: "session-1", State: sandboxv1.SessionState_SESSION_STATE_CREATING})
+		start := time.Now()
+		err := session.WaitReady(context.Background(), 300*time.Millisecond)
+		if err == nil || !strings.Contains(err.Error(), "last error") {
+			t.Fatalf("err = %v, want timeout with last poll error", err)
+		}
+		if elapsed := time.Since(start); elapsed != 300*time.Millisecond {
+			t.Fatalf("WaitReady took %s, want its 300ms budget", elapsed)
+		}
+	})
 }
 
 func TestWaitReadyTimeoutReportsLastPollError(t *testing.T) {
-	h := &stalledPollHandler{
-		waitSessionHandler: waitSessionHandler{waitErr: connect.NewError(connect.CodeUnavailable, errors.New("temporary"))},
-		pollErr:            connect.NewError(connect.CodeUnavailable, errors.New("edge unreachable")),
-	}
-	server, client := newWaitSessionTestServer(t, h)
-	defer server.Close()
-	session := newSession(client, &sandboxv1.SandboxSession{Id: "session-1", State: sandboxv1.SessionState_SESSION_STATE_CREATING})
-	err := session.WaitReady(context.Background(), 300*time.Millisecond)
-	if err == nil || !strings.Contains(err.Error(), "edge unreachable") {
-		t.Fatalf("err = %v, want last poll error", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := &stalledPollHandler{
+			waitSessionHandler: waitSessionHandler{waitErr: connect.NewError(connect.CodeUnavailable, errors.New("temporary"))},
+			pollErr:            connect.NewError(connect.CodeUnavailable, errors.New("edge unreachable")),
+		}
+		client := newMemoryTestClient(t, h, nil)
+		session := newSession(client, &sandboxv1.SandboxSession{Id: "session-1", State: sandboxv1.SessionState_SESSION_STATE_CREATING})
+		err := session.WaitReady(context.Background(), 300*time.Millisecond)
+		if err == nil || !strings.Contains(err.Error(), "edge unreachable") {
+			t.Fatalf("err = %v, want last poll error", err)
+		}
+	})
 }
 
 func TestWaitReadyClassifierIgnoresNonRPCErrors(t *testing.T) {
@@ -761,14 +765,15 @@ func TestWaitReadyPollRetriesAfterStalledAttempt(t *testing.T) {
 	waitPollAttemptTimeout = 100 * time.Millisecond
 	defer func() { waitPollAttemptTimeout = previous }()
 
-	h := &stallOncePollHandler{waitSessionHandler: waitSessionHandler{waitErr: connect.NewError(connect.CodeUnavailable, errors.New("temporary"))}}
-	server, client := newWaitSessionTestServer(t, h)
-	defer server.Close()
-	session := newSession(client, &sandboxv1.SandboxSession{Id: "session-1", State: sandboxv1.SessionState_SESSION_STATE_CREATING})
-	if err := session.WaitReady(context.Background(), 5*time.Second); err != nil {
-		t.Fatal(err)
-	}
-	if h.pollCalls.Load() != 2 || !session.State.IsReady() {
-		t.Fatalf("poll calls = %d, want a second attempt after the stalled one", h.pollCalls.Load())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := &stallOncePollHandler{waitSessionHandler: waitSessionHandler{waitErr: connect.NewError(connect.CodeUnavailable, errors.New("temporary"))}}
+		client := newMemoryTestClient(t, h, nil)
+		session := newSession(client, &sandboxv1.SandboxSession{Id: "session-1", State: sandboxv1.SessionState_SESSION_STATE_CREATING})
+		if err := session.WaitReady(context.Background(), 5*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		if h.pollCalls.Load() != 2 || !session.State.IsReady() {
+			t.Fatalf("poll calls = %d, want a second attempt after the stalled one", h.pollCalls.Load())
+		}
+	})
 }

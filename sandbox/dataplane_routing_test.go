@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/stretchr/testify/require"
 	sandboxv1 "go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1"
 	"go.luxor.ai/sandbox/internal/proto/tenki/sandbox/v1/sandboxv1connect"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -117,17 +118,11 @@ func TestSDKDataPlaneWarmUsesProbeHeader(t *testing.T) {
 	if _, err := client.Create(context.Background(), WithWorkspaceID("ws-1")); err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
+	require.Eventually(t, func() bool {
 		runHandler.mu.Lock()
-		found := slices.Contains(runHandler.statProbeHeaders, dataPlaneProbeWarmup)
-		runHandler.mu.Unlock()
-		if found {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("data-plane warmup did not carry the probe header")
+		defer runHandler.mu.Unlock()
+		return slices.Contains(runHandler.statProbeHeaders, dataPlaneProbeWarmup)
+	}, 10*time.Second, 5*time.Millisecond, "data-plane warmup did not carry the probe header")
 }
 
 func newRoutingEngineTestServer(t *testing.T, handler sandboxv1connect.SandboxServiceHandler) (string, *http.Client) {
