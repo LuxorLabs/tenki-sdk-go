@@ -57,7 +57,7 @@ func TestTemplateSpecFromContainerImage(t *testing.T) {
 		t.Fatalf("ToJSON: %v", err)
 	}
 	// Same document as the TypeScript and Python container image serialization tests.
-	want := `{"specVersion":"tenki.template.v1","base":{"containerImage":{"ref":"ubuntu:24.04","platform":"linux/amd64","user":"app","env":{"APP_MODE":"template"}}},"steps":[{"run":{"command":"apt-get update"}}]}`
+	want := `{"base":{"containerImage":{"ref":"ubuntu:24.04","platform":"linux/amd64","user":"app","env":{"APP_MODE":"template"}}},"steps":[{"run":{"command":"apt-get update"}}]}`
 	if !jsonEqual(t, data, []byte(want)) {
 		t.Fatalf("ToJSON = %s, want %s", data, want)
 	}

@@ -13,7 +13,7 @@ import (
 
 func typedTestSpec() TemplateSpec {
 	return NewTemplateSpec().
-		FromImage("sandbox-v2").
+		FromBaseImage(BaseImageV2).
 		WithGitContext(GitContext{Repo: "https://github.com/acme/node-api", Ref: "main"}).
 		Run("npm ci").
 		RuntimeEnv(map[string]string{"NODE_ENV": "production"}).
@@ -46,8 +46,8 @@ func TestCreateTemplateWithSpec(t *testing.T) {
 	if gotReq.BuilderSpec == nil {
 		t.Fatal("builder_spec not sent")
 	}
-	if gotReq.BuilderSpec.Base.GetImage() != "sandbox-v2" {
-		t.Fatalf("builder_spec base = %q", gotReq.BuilderSpec.Base.GetImage())
+	if gotReq.BuilderSpec.Base.GetBaseImageVersion() != BaseImageV2 {
+		t.Fatalf("builder_spec base = %v", gotReq.BuilderSpec.Base)
 	}
 	if gotReq.BaseImageId != "" || gotReq.SetupScript != "" || gotReq.StartCmd != nil {
 		t.Fatalf("legacy fields must stay empty with builder_spec: %v", gotReq)

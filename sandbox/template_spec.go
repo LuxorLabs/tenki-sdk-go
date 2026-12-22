@@ -18,11 +18,15 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// TemplateSpecVersion is the canonical template build spec version emitted by this SDK.
+// TemplateSpecVersion is the template build spec version for the v1 base image "sandbox".
 const TemplateSpecVersion = "tenki.template.v1"
 
-// TemplateSpecVersionLuxor is the successor of TemplateSpecVersion. Servers accept it once enabled for the
-// environment; it defaults workdir to /home/sandbox.
+// TemplateSpecVersionSandbox builds on the v2 base image "sandbox-v2", whose account is sandbox in /home/sandbox.
+const TemplateSpecVersionSandbox = "sandbox.template.v1"
+
+// TemplateSpecVersionLuxor is no longer accepted by servers.
+//
+// Deprecated: use TemplateSpecVersionSandbox.
 const TemplateSpecVersionLuxor = "luxor.template.v1"
 
 const defaultReadyWhenTimeout = 60 * time.Second
@@ -257,23 +261,18 @@ type TemplateSpec struct {
 	local *LocalContext
 	// readErr is a Dockerfile FromDockerfile could not read; Validate reports it.
 	readErr error
+	// invalidBase records a malformed FromBaseImage value, for Validate to report.
+	invalidBase bool
 }
 
-// NewTemplateSpec returns a spec builder on the default Luxor base image "sandbox".
+// NewTemplateSpec returns an empty spec builder; without a base the server uses the workspace's default base.
 func NewTemplateSpec() TemplateSpec {
-	return TemplateSpec{spec: defaultTemplateSpecProto()}
-}
-
-func defaultTemplateSpecProto() *sandboxv1.TemplateBuildSpec {
-	return &sandboxv1.TemplateBuildSpec{
-		SpecVersion: TemplateSpecVersion,
-		Base:        &sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_Image{Image: "sandbox"}},
-	}
+	return TemplateSpec{spec: &sandboxv1.TemplateBuildSpec{}}
 }
 
 func (s TemplateSpec) clone() *sandboxv1.TemplateBuildSpec {
 	if s.spec == nil {
-		return defaultTemplateSpecProto()
+		return &sandboxv1.TemplateBuildSpec{}
 	}
 	return proto.Clone(s.spec).(*sandboxv1.TemplateBuildSpec)
 }
@@ -281,15 +280,35 @@ func (s TemplateSpec) clone() *sandboxv1.TemplateBuildSpec {
 func (s TemplateSpec) with(mutate func(*sandboxv1.TemplateBuildSpec)) TemplateSpec {
 	next := s.clone()
 	mutate(next)
+	return TemplateSpec{spec: next, local: s.local, readErr: s.readErr, invalidBase: s.invalidBase}
+}
+
+func (s TemplateSpec) withBase(base *sandboxv1.TemplateBase) TemplateSpec {
+	next := s.clone()
+	next.Base = base
 	return TemplateSpec{spec: next, local: s.local, readErr: s.readErr}
+}
+
+// FromBaseImage builds on a base such as BaseImageV2; the server picks its image and spec version and decides which bases exist.
+func (s TemplateSpec) FromBaseImage(base string) TemplateSpec {
+	base = strings.TrimSpace(base)
+	if !wellFormedBase(base) {
+		return TemplateSpec{spec: s.clone(), local: s.local, readErr: s.readErr, invalidBase: true}
+	}
+	return s.withBase(&sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_BaseImageVersion{BaseImageVersion: base}})
+}
+
+// SpecVersion sets the spec version; omit it with FromBaseImage, and the server picks it from the base or from the parent of a child.
+func (s TemplateSpec) SpecVersion(version string) TemplateSpec {
+	return s.with(func(spec *sandboxv1.TemplateBuildSpec) {
+		spec.SpecVersion = strings.TrimSpace(version)
+	})
 }
 
 // FromImage bases the template on a Luxor-managed image ID or registry image ref;
 // see FromContainerImage for OCI images.
 func (s TemplateSpec) FromImage(image string) TemplateSpec {
-	return s.with(func(spec *sandboxv1.TemplateBuildSpec) {
-		spec.Base = &sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_Image{Image: strings.TrimSpace(image)}}
-	})
+	return s.withBase(&sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_Image{Image: strings.TrimSpace(image)}})
 }
 
 // ContainerImageOptions configures a container image base.
@@ -314,29 +333,23 @@ type ContainerImageOptions struct {
 // and WORKDIR.
 func (s TemplateSpec) FromContainerImage(ref string, opts ...ContainerImageOptions) TemplateSpec {
 	options := firstOption(opts)
-	return s.with(func(spec *sandboxv1.TemplateBuildSpec) {
-		spec.Base = &sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_ContainerImage{ContainerImage: &sandboxv1.TemplateContainerImage{
-			Ref:          strings.TrimSpace(ref),
-			Platform:     strings.TrimSpace(options.Platform),
-			User:         strings.TrimSpace(options.User),
-			Env:          cloneStringMap(options.Env),
-			CredentialId: strings.TrimSpace(options.Credential),
-		}}}
-	})
+	return s.withBase(&sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_ContainerImage{ContainerImage: &sandboxv1.TemplateContainerImage{
+		Ref:          strings.TrimSpace(ref),
+		Platform:     strings.TrimSpace(options.Platform),
+		User:         strings.TrimSpace(options.User),
+		Env:          cloneStringMap(options.Env),
+		CredentialId: strings.TrimSpace(options.Credential),
+	}}})
 }
 
 // FromTemplate bases the template on the current publication of a parent template.
 func (s TemplateSpec) FromTemplate(templateID string) TemplateSpec {
-	return s.with(func(spec *sandboxv1.TemplateBuildSpec) {
-		spec.Base = &sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_TemplateId{TemplateId: strings.TrimSpace(templateID)}}
-	})
+	return s.withBase(&sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_TemplateId{TemplateId: strings.TrimSpace(templateID)}})
 }
 
 // FromSnapshot bases the template on a parent snapshot.
 func (s TemplateSpec) FromSnapshot(snapshotID string) TemplateSpec {
-	return s.with(func(spec *sandboxv1.TemplateBuildSpec) {
-		spec.Base = &sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_SnapshotId{SnapshotId: strings.TrimSpace(snapshotID)}}
-	})
+	return s.withBase(&sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_SnapshotId{SnapshotId: strings.TrimSpace(snapshotID)}})
 }
 
 // WithGitContext sets the backend-fetched Git build context.
@@ -846,7 +859,7 @@ func writeNormalizedTemplateJSONValue(decoder *json.Decoder, out *bytes.Buffer, 
 
 func (s TemplateSpec) protoSpec() *sandboxv1.TemplateBuildSpec {
 	if s.spec == nil {
-		return defaultTemplateSpecProto()
+		return &sandboxv1.TemplateBuildSpec{}
 	}
 	return s.spec
 }
@@ -857,10 +870,12 @@ func (s TemplateSpec) toProto() *sandboxv1.TemplateBuildSpec {
 
 func directRuntimeProto(spec TemplateSpec) (*sandboxv1.TemplateRuntime, error) {
 	p := spec.toProto()
-	if p.GetBase().GetImage() != "sandbox" || p.Context != nil || p.Build != nil || len(p.Steps) > 0 || p.Resources != nil {
-		return nil, errors.New("sandbox: direct runtime accepts runtime settings only; configure the launch image and resources on Create")
+	// A saved runtime spec may omit the base or keep the old default "sandbox"; the launch base replaces either.
+	if (p.GetBase().GetSource() != nil && p.GetBase().GetImage() != baseImageSandbox) || p.Context != nil || p.Build != nil || len(p.Steps) > 0 || p.Resources != nil {
+		return nil, errors.New("sandbox: direct runtime accepts runtime settings only; configure the launch image, base (FromBaseImage) and resources on Create")
 	}
-	if err := spec.Validate(); err != nil {
+	p.Base = nil
+	if err := (TemplateSpec{spec: p, readErr: spec.readErr, invalidBase: spec.invalidBase}).Validate(); err != nil {
 		return nil, err
 	}
 	if p.Runtime == nil ||
@@ -965,8 +980,8 @@ func (s TemplateSpec) Validate() error {
 		violations = append(violations, TemplateSpecViolation{Field: field, Rule: rule, Message: message})
 	}
 
-	if spec.SpecVersion != TemplateSpecVersion && spec.SpecVersion != TemplateSpecVersionLuxor {
-		add("specVersion", "in", fmt.Sprintf("specVersion must be %q or %q", TemplateSpecVersion, TemplateSpecVersionLuxor))
+	if s.invalidBase {
+		add("base", "pattern", baseNameViolation)
 	}
 	if s.readErr != nil {
 		add("dockerfile", "readable", s.readErr.Error())
@@ -995,10 +1010,9 @@ func (s TemplateSpec) Validate() error {
 
 func validateTemplateSpecBase(base *sandboxv1.TemplateBase, add func(field, rule, message string)) {
 	if base == nil {
-		add("base", "required", "exactly one base source is required")
 		return
 	}
-	switch source := base.Source.(type) {
+	switch source := base.GetSource().(type) {
 	case *sandboxv1.TemplateBase_Image:
 		if source.Image == "" {
 			add("base.image", "required", "base image cannot be empty")
@@ -1016,6 +1030,10 @@ func validateTemplateSpecBase(base *sandboxv1.TemplateBase, add func(field, rule
 			add("base.containerImage.ref", "required", "container image reference cannot be empty")
 		}
 		validateContainerImageEnv(source.ContainerImage.GetEnv(), add)
+	case *sandboxv1.TemplateBase_BaseImageVersion:
+		if !wellFormedBase(source.BaseImageVersion) {
+			add("base.baseImageVersion", "pattern", baseNameViolation)
+		}
 	default:
 		add("base", "required", "exactly one base source is required")
 	}

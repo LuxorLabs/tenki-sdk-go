@@ -772,9 +772,12 @@ func (x *TemplateResources) GetDiskSizeGb() int32 {
 type TemplateBuildSpec struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// sandbox.template.v1 builds on the base image "sandbox-v2", whose account is sandbox in /home/sandbox.
-	// tenki.template.v1 builds on any other base image.
+	// tenki.template.v1 builds on any other base image. Empty lets the engine pick it from the base and
+	// the workspace; stored specs always carry the resolved version.
 	SpecVersion string `protobuf:"bytes,1,opt,name=spec_version,json=specVersion,proto3" json:"spec_version,omitempty"`
-	// Required unless dockerfile is set, whose FROM becomes the base.
+	// Absent uses the workspace's default base, unless dockerfile is set, whose FROM becomes the base. An update keeps
+	// the template's base, except that a Dockerfile template, or a legacy template on another image or a parent, must
+	// name a base or a Dockerfile. Stored specs always carry the resolved base.
 	Base      *TemplateBase        `protobuf:"bytes,2,opt,name=base,proto3" json:"base,omitempty"`
 	Workdir   string               `protobuf:"bytes,3,opt,name=workdir,proto3" json:"workdir,omitempty"`
 	Context   *TemplateContext     `protobuf:"bytes,4,opt,name=context,proto3" json:"context,omitempty"`
@@ -966,6 +969,7 @@ type TemplateBase struct {
 	//	*TemplateBase_TemplateId
 	//	*TemplateBase_SnapshotId
 	//	*TemplateBase_ContainerImage
+	//	*TemplateBase_BaseImageVersion
 	Source        isTemplateBase_Source `protobuf_oneof:"source"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1044,6 +1048,15 @@ func (x *TemplateBase) GetContainerImage() *TemplateContainerImage {
 	return nil
 }
 
+func (x *TemplateBase) GetBaseImageVersion() string {
+	if x != nil {
+		if x, ok := x.Source.(*TemplateBase_BaseImageVersion); ok {
+			return x.BaseImageVersion
+		}
+	}
+	return ""
+}
+
 type isTemplateBase_Source interface {
 	isTemplateBase_Source()
 }
@@ -1064,6 +1077,11 @@ type TemplateBase_ContainerImage struct {
 	ContainerImage *TemplateContainerImage `protobuf:"bytes,4,opt,name=container_image,json=containerImage,proto3,oneof"`
 }
 
+type TemplateBase_BaseImageVersion struct {
+	// "v1" or "v2": the engine resolves the managed base image and the spec version from it.
+	BaseImageVersion string `protobuf:"bytes,5,opt,name=base_image_version,json=baseImageVersion,proto3,oneof"`
+}
+
 func (*TemplateBase_Image) isTemplateBase_Source() {}
 
 func (*TemplateBase_TemplateId) isTemplateBase_Source() {}
@@ -1071,6 +1089,8 @@ func (*TemplateBase_TemplateId) isTemplateBase_Source() {}
 func (*TemplateBase_SnapshotId) isTemplateBase_Source() {}
 
 func (*TemplateBase_ContainerImage) isTemplateBase_Source() {}
+
+func (*TemplateBase_BaseImageVersion) isTemplateBase_Source() {}
 
 // A public OCI image, such as ubuntu:24.04 or ghcr.io/acme/env@sha256:...; the build resolves tags to a digest.
 // Build steps, exec and the start command run as the image's USER, in the spec's workdir, else the image's WORKDIR,
@@ -5865,9 +5885,9 @@ const file_tenki_sandbox_v1_template_proto_rawDesc = "" +
 	"\x16memory_mb.aligned_2mib\x12\"memory_mb must be aligned to 2 MiB\x1a\rthis % 2 == 0\x1a\x06\x18\x80\x80 (\x00R\bmemoryMb\x12\x8d\x01\n" +
 	"\fdisk_size_gb\x18\x03 \x01(\x05Bk\xbaHh\xba\x01_\n" +
 	"\x18disk_size_gb.zero_or_min\x12+disk_size_gb must be 0 or between 5 and 100\x1a\x16this == 0 || this >= 5\x1a\x04\x18d(\x00R\n" +
-	"diskSizeGb\"\x9a\a\n" +
-	"\x11TemplateBuildSpec\x12P\n" +
-	"\fspec_version\x18\x01 \x01(\tB-\xbaH*r(R\x11tenki.template.v1R\x13sandbox.template.v1R\vspecVersion\x122\n" +
+	"diskSizeGb\"\xa7\x06\n" +
+	"\x11TemplateBuildSpec\x12S\n" +
+	"\fspec_version\x18\x01 \x01(\tB0\xbaH-\xd8\x01\x01r(R\x11tenki.template.v1R\x13sandbox.template.v1R\vspecVersion\x122\n" +
 	"\x04base\x18\x02 \x01(\v2\x1e.tenki.sandbox.v1.TemplateBaseR\x04base\x12+\n" +
 	"\aworkdir\x18\x03 \x01(\tB\x11\xbaH\x0er\f\x18\x80 2\a^$|^/.*R\aworkdir\x12;\n" +
 	"\acontext\x18\x04 \x01(\v2!.tenki.sandbox.v1.TemplateContextR\acontext\x12;\n" +
@@ -5879,9 +5899,8 @@ const file_tenki_sandbox_v1_template_proto_rawDesc = "" +
 	"\n" +
 	"dockerfile\x18\n" +
 	" \x01(\v2$.tenki.sandbox.v1.TemplateDockerfileR\n" +
-	"dockerfile:\x89\x02\xbaH\x85\x02\x1a\x8c\x01\n" +
-	")template_build_spec.copy_requires_context\x12 copy steps require a Git context\x1a=!this.steps.exists(step, has(step.copy)) || has(this.context)\x1at\n" +
-	"&template_build_spec.base_or_dockerfile\x12\"a base or a Dockerfile is required\x1a&has(this.base) || has(this.dockerfile)\"\xb2\x02\n" +
+	"dockerfile:\x93\x01\xbaH\x8f\x01\x1a\x8c\x01\n" +
+	")template_build_spec.copy_requires_context\x12 copy steps require a Git context\x1a=!this.steps.exists(step, has(step.copy)) || has(this.context)\"\xb2\x02\n" +
 	"\x12TemplateDockerfile\x12%\n" +
 	"\acontent\x18\x01 \x01(\tB\v\xbaH\br\x06\x10\x01(\x80\x80\x10R\acontent\x12\x84\x01\n" +
 	"\n" +
@@ -5889,15 +5908,17 @@ const file_tenki_sandbox_v1_template_proto_rawDesc = "" +
 	"\rcredential_id\x18\x03 \x01(\tB\v\xbaH\b\xd8\x01\x01r\x03\xb0\x01\x01R\fcredentialId\x1a<\n" +
 	"\x0eBuildArgsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x96\x03\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xf5\x03\n" +
 	"\fTemplateBase\x12\x1f\n" +
 	"\x05image\x18\x01 \x01(\tB\a\xbaH\x04r\x02\x10\x01H\x00R\x05image\x12+\n" +
 	"\vtemplate_id\x18\x02 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01H\x00R\n" +
 	"templateId\x12+\n" +
 	"\vsnapshot_id\x18\x03 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01H\x00R\n" +
 	"snapshotId\x12S\n" +
-	"\x0fcontainer_image\x18\x04 \x01(\v2(.tenki.sandbox.v1.TemplateContainerImageH\x00R\x0econtainerImage:\xab\x01\xbaH\xa7\x01\x1a\xa4\x01\n" +
-	"\x1dtemplate_base.source_required\x12#exactly one base source is required\x1a^has(this.image) || has(this.template_id) || has(this.snapshot_id) || has(this.container_image)B\b\n" +
+	"\x0fcontainer_image\x18\x04 \x01(\v2(.tenki.sandbox.v1.TemplateContainerImageH\x00R\x0econtainerImage\x12=\n" +
+	"\x12base_image_version\x18\x05 \x01(\tB\r\xbaH\n" +
+	"r\bR\x02v1R\x02v2H\x00R\x10baseImageVersion:\xcb\x01\xbaH\xc7\x01\x1a\xc4\x01\n" +
+	"\x1dtemplate_base.source_required\x12#exactly one base source is required\x1a~has(this.image) || has(this.template_id) || has(this.snapshot_id) || has(this.container_image) || has(this.base_image_version)B\b\n" +
 	"\x06source\"\xf3\x02\n" +
 	"\x16TemplateContainerImage\x12\x1c\n" +
 	"\x03ref\x18\x01 \x01(\tB\n" +
@@ -6691,6 +6712,7 @@ func file_tenki_sandbox_v1_template_proto_init() {
 		(*TemplateBase_TemplateId)(nil),
 		(*TemplateBase_SnapshotId)(nil),
 		(*TemplateBase_ContainerImage)(nil),
+		(*TemplateBase_BaseImageVersion)(nil),
 	}
 	file_tenki_sandbox_v1_template_proto_msgTypes[6].OneofWrappers = []any{
 		(*TemplateContextSource_Git)(nil),

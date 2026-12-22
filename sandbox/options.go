@@ -192,43 +192,45 @@ type createConfig struct {
 	githubTokenInjection bool
 	githubToken          string
 
-	secretFiles     []*RuntimeSecretFile
-	secretPolicies  []string
-	directRuntime   *TemplateSpec
-	secretOverrides map[string]string
-	allowInbound    bool
-	allowOutbound   bool
-	allowDomains    []string
-	allowCIDRs      []string
-	interceptHTTPS  bool
-	allowedPorts    []uint32
-	publicEgress    *PublicEgress
-	httpRules       []EgressHTTPRule
-	egressPolicies  []string
-	maxDuration     *time.Duration
-	pauseRetention  *time.Duration
-	cpuCores        *int32
-	cpuCoresSet     bool
-	memoryMB        *int32
-	memoryMBSet     bool
-	diskSizeGB      *int32
-	diskSizeGBSet   bool
-	name            string
-	snapshotID      string
-	image           string
-	containerImage  *createContainerImage
-	templateSpecID  string
-	setupEnv        map[string]string
-	setupSecrets    map[string]string
-	workspaceID     string
-	metadata        map[string]string
-	tags            []string
-	env             map[string]string
-	sshKeys         []string
-	enableOpenCode  bool
-	cloneRepoURL    string
-	volumes         []*VolumeMount
-	storageMounts   []*StorageMountSpec
+	secretFiles      []*RuntimeSecretFile
+	secretPolicies   []string
+	directRuntime    *TemplateSpec
+	secretOverrides  map[string]string
+	allowInbound     bool
+	allowOutbound    bool
+	allowDomains     []string
+	allowCIDRs       []string
+	interceptHTTPS   bool
+	allowedPorts     []uint32
+	publicEgress     *PublicEgress
+	httpRules        []EgressHTTPRule
+	egressPolicies   []string
+	maxDuration      *time.Duration
+	pauseRetention   *time.Duration
+	cpuCores         *int32
+	cpuCoresSet      bool
+	memoryMB         *int32
+	memoryMBSet      bool
+	diskSizeGB       *int32
+	diskSizeGBSet    bool
+	name             string
+	snapshotID       string
+	image            string
+	containerImage   *createContainerImage
+	templateSpecID   string
+	fromBaseImage    string
+	fromBaseImageSet bool
+	setupEnv         map[string]string
+	setupSecrets     map[string]string
+	workspaceID      string
+	metadata         map[string]string
+	tags             []string
+	env              map[string]string
+	sshKeys          []string
+	enableOpenCode   bool
+	cloneRepoURL     string
+	volumes          []*VolumeMount
+	storageMounts    []*StorageMountSpec
 	// disableStorageDefaults skips the workspace's default storage mounts.
 	disableStorageDefaults bool
 	excludedDefaultMounts  []string
@@ -436,6 +438,14 @@ func FromTemplateSpec[T TemplateSpecSource](template T) CreateOption {
 	})
 }
 
+// FromBaseImage boots the new session from a base such as BaseImageV2, exclusive with WithImage, WithSnapshot and FromTemplateSpec.
+func FromBaseImage(base string) CreateOption {
+	return createOptionFunc(func(cfg *createConfig) {
+		cfg.fromBaseImage = strings.TrimSpace(base)
+		cfg.fromBaseImageSet = true
+	})
+}
+
 // WithSetupEnvs sets non-secret environment variables used only by template setup.
 func WithSetupEnvs(env map[string]string) CreateOption {
 	return createOptionFunc(func(cfg *createConfig) { cfg.setupEnv = cloneStringMap(env) })
@@ -448,7 +458,7 @@ func WithSetupSecrets(secrets map[string]string) CreateOption {
 
 // WithDirectRuntime sets a managed boot runtime using a runtime-only TemplateSpec.
 func WithDirectRuntime(spec TemplateSpec) CreateOption {
-	return createOptionFunc(func(cfg *createConfig) { cloned := TemplateSpec{spec: spec.toProto()}; cfg.directRuntime = &cloned })
+	return createOptionFunc(func(cfg *createConfig) { cloned := spec; cloned.spec = spec.toProto(); cfg.directRuntime = &cloned })
 }
 
 // WithSecretOverrides maps declared names to replacements in the launching workspace.

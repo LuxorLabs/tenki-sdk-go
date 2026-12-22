@@ -15,7 +15,7 @@ const (
 	SessionCostStatusAccruing SessionCostStatus = "ACCRUING"
 	// SessionCostStatusFinal means the session has ended; amounts will not change.
 	SessionCostStatusFinal SessionCostStatus = "FINAL"
-	// SessionCostStatusUnavailable means the session predates per-session cost tracking.
+	// SessionCostStatusUnavailable means the session predates per-session cost tracking or is a Luxor CI job billed as runner usage.
 	SessionCostStatusUnavailable SessionCostStatus = "UNAVAILABLE"
 )
 

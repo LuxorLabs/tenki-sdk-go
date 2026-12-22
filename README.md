@@ -183,6 +183,7 @@ Workspace API keys determine Sandbox scope automatically; ordinary calls do not 
 - `(*Client).Get(ctx, sessionID string) (*Session, error)`
 - `(*Client).WhoAmI(ctx) (*Identity, error)`
 - `(*Client).GetUsage(ctx) ([]WorkspaceUsageLimit, error)` — current usage against the Workspace's limits; see [Usage and limits](#usage-and-limits)
+- `(*Client).GetBaseImageDefaults(ctx, workspaceID string) (*BaseImageDefaults, error)` — the base a sandbox or template gets when it names none; see [Default base](#default-base)
 - `(*Client).Close() error`
 
 ### Session
@@ -424,6 +425,12 @@ Delete it once every session started from it has terminated.
 - `(*Client).BuildTemplate(ctx, templateID) (*TemplateBuild, error)`
 - `(*Client).WaitForTemplateBuild(ctx, buildID) (*TemplateBuild, error)`
 
+Templates use the workspace's default base unless `FromBaseImage` is set: `NewTemplateSpec()` sends no `specVersion`
+and no base, and the server fills in both. `FromBaseImage(sandbox.BaseImageV2)` asks for base v2; the server picks its image
+and spec version and decides which bases the workspace may use. Leave `Workdir` unset to get the base's default
+checkout directory for a Git context. With `FromBaseImage`, leave `SpecVersion` unset. A child of a template or snapshot
+takes its parent's spec version.
+
 #### Local build context
 
 Without `WithGitContext`, `Copy` sources are read from the current directory. `WithLocalContext(LocalContext{Dir, Paths, Ignore})`
@@ -557,6 +564,19 @@ Concurrent compute is reported as `max_concurrent_vcpus` (a count) and `max_conc
 Workspace has those limits. `max_concurrent_jobs` is still returned for older clients; prefer the compute entries.
 `Max` is nil when a limit is unlimited or not set.
 
+### Default base
+
+The server picks the base of a sandbox or template that names none from the Workspace's policy:
+`GetBaseImageDefaults` returns what it resolves to, including the guest user and home directory.
+
+```go
+defaults, err := client.GetBaseImageDefaults(ctx, "") // "" uses the API key's Workspace
+// defaults.BaseImageVersion is "v1" or "v2"; defaults.Warnings carries the server's notices
+```
+
+A Workspace on base v2 still accepts an explicit base v1 request, and a template on a base v1 parent keeps that
+base; once base v2 is live they can carry a deprecation warning.
+
 ### Registry
 
 Publish and share sandbox images (templates/snapshots/images).
@@ -597,6 +617,7 @@ Publish and share sandbox images (templates/snapshots/images).
 - `WithSSHKeys([]string)`
 - `WithVolume(volumeID, mountPath, ...VolumeOption)`
 - `WithSnapshot(snapshotID)` / `WithImage(image)` (mutually exclusive)
+- `FromBaseImage(base)` boots from a base such as `BaseImageV2`; without it the server's default base applies. Cannot be combined with `WithSnapshot`, `WithImage` or `FromTemplateSpec`
 - `WithCloneRepo(repoURL)` / `WithGitHubToken(token)`
 - `WithAllowDomains(...string)` / `WithAllowCIDRs(...string)` restrict outbound access; no effect when `WithAllowOutbound(false)` is set
 - `WithEgressInterceptHTTPS()` / `WithEgressHTTPRules(...EgressHTTPRule)` inspect HTTPS requests and allow only matching ones; see [Inspecting HTTPS requests](#inspecting-https-requests)

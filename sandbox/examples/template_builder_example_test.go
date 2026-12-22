@@ -124,12 +124,12 @@ func ExampleNewTemplateSpec_filesystem() {
 	defer cleanup()
 
 	spec := tenkisandbox.NewTemplateSpec().
-		FromImage("sandbox-v2").
+		FromBaseImage(tenkisandbox.BaseImageV2).
 		WithGitContext(tenkisandbox.GitContext{
 			Repo: "https://github.com/acme/node-api",
 			Ref:  "main",
 		}).
-		Workdir("/home/tenki/app").
+		Workdir("/home/sandbox/app").
 		Run("npm ci", tenkisandbox.RunStepOptions{Name: "Install dependencies"}).
 		RuntimeEnv(map[string]string{"NODE_ENV": "production"}).
 		StartArgs([]string{"npm", "start"}, tenkisandbox.StartOptions{
@@ -184,7 +184,9 @@ func ExampleNewTemplateSpec_memory() {
 	defer cleanup()
 
 	spec := tenkisandbox.NewTemplateSpec().
+		FromBaseImage(tenkisandbox.BaseImageV2).
 		WithGitContext(tenkisandbox.GitContext{Repo: "https://github.com/acme/node-api", Ref: "main"}).
+		Workdir("/home/sandbox/app").
 		Run("npm ci").
 		StartArgs([]string{"npm", "run", "dev"}, tenkisandbox.StartOptions{RunAt: tenkisandbox.RunAtBuild}).
 		SnapshotMode(tenkisandbox.SnapshotModeMemory).
@@ -193,7 +195,7 @@ func ExampleNewTemplateSpec_memory() {
 			PollInterval: time.Second,
 			Checks: []tenkisandbox.ReadyCheck{
 				tenkisandbox.ReadyPort(3000),
-				tenkisandbox.ReadyExec("test -f /home/tenki/app/.ready"),
+				tenkisandbox.ReadyExec("test -f /home/sandbox/app/.ready"),
 			},
 		})
 

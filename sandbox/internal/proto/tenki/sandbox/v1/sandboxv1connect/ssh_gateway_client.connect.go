@@ -53,11 +53,11 @@ const (
 // SSHGatewayClientServiceClient is a client for the tenki.sandbox.v1.SSHGatewayClientService
 // service.
 type SSHGatewayClientServiceClient interface {
-	// Cert issuance — called by tenki CLI / SDK on every `tenki sandbox ssh`
+	// Cert issuance — called by the luxor CLI / SDK on every `luxor sandbox ssh`
 	// invocation. Returns a short-lived OpenSSH user cert signed by the active
 	// intermediate CA.
 	IssueSandboxSSHCert(context.Context, *connect.Request[v1.IssueSandboxSSHCertRequest]) (*connect.Response[v1.IssueSandboxSSHCertResponse], error)
-	// Active gateway endpoints — called by tenki CLI / SDK to learn DNS targets.
+	// Active gateway endpoints — called by the luxor CLI / SDK to learn DNS targets.
 	ListActiveSSHGateways(context.Context, *connect.Request[v1.ListActiveSSHGatewaysRequest]) (*connect.Response[v1.ListActiveSSHGatewaysResponse], error)
 }
 
@@ -106,11 +106,11 @@ func (c *sSHGatewayClientServiceClient) ListActiveSSHGateways(ctx context.Contex
 // SSHGatewayClientServiceHandler is an implementation of the
 // tenki.sandbox.v1.SSHGatewayClientService service.
 type SSHGatewayClientServiceHandler interface {
-	// Cert issuance — called by tenki CLI / SDK on every `tenki sandbox ssh`
+	// Cert issuance — called by the luxor CLI / SDK on every `luxor sandbox ssh`
 	// invocation. Returns a short-lived OpenSSH user cert signed by the active
 	// intermediate CA.
 	IssueSandboxSSHCert(context.Context, *connect.Request[v1.IssueSandboxSSHCertRequest]) (*connect.Response[v1.IssueSandboxSSHCertResponse], error)
-	// Active gateway endpoints — called by tenki CLI / SDK to learn DNS targets.
+	// Active gateway endpoints — called by the luxor CLI / SDK to learn DNS targets.
 	ListActiveSSHGateways(context.Context, *connect.Request[v1.ListActiveSSHGatewaysRequest]) (*connect.Response[v1.ListActiveSSHGatewaysResponse], error)
 }
 

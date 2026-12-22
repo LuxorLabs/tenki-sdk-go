@@ -17,6 +17,8 @@ const (
 	SandboxWarningCodeMaxDurationCapped          SandboxWarningCode = "MAX_DURATION_CAPPED"
 	SandboxWarningCodeRestoreSecretsSkipped      SandboxWarningCode = "RESTORE_SECRETS_SKIPPED"
 	SandboxWarningCodeRestrictedNetwork          SandboxWarningCode = "RESTRICTED_NETWORK"
+	// SandboxWarningCodeBaseImageV1Deprecated means the sandbox booted base v1, which is deprecated.
+	SandboxWarningCodeBaseImageV1Deprecated SandboxWarningCode = "BASE_IMAGE_V1_DEPRECATED"
 	// SandboxWarningCodeSpecVersionDeprecated is returned by template create, update and build calls.
 	SandboxWarningCodeSpecVersionDeprecated SandboxWarningCode = "SPEC_VERSION_DEPRECATED"
 )

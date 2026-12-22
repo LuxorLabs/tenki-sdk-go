@@ -194,7 +194,8 @@ type Session struct {
 	RuntimeError              string
 	GuestControlDenied        bool
 	ZeroDataRetention         bool
-	HasRuntimeSecrets         bool // Includes guest environment/files and authorized HTTPS request injection.
+	BaseImageID               string // Base image the rootfs descends from, such as "sandbox" or "sandbox-v2".
+	HasRuntimeSecrets         bool   // Includes guest environment/files and authorized HTTPS request injection.
 	SourceRegistryImageID     string
 	SourceSnapshotID          string
 	SourceRegistryWorkspaceID string
@@ -380,6 +381,7 @@ func (s *Session) apply(protoSession *sandboxv1.SandboxSession) {
 	s.RuntimeError = protoSession.GetRuntimeError()
 	s.GuestControlDenied = protoSession.GetGuestControlDenied()
 	s.ZeroDataRetention = protoSession.GetZeroDataRetention()
+	s.BaseImageID = protoSession.GetBaseImageId()
 	s.HasRuntimeSecrets = protoSession.GetHasRuntimeSecrets()
 	s.SourceRegistryImageID = protoSession.GetSourceRegistryImageId()
 	s.SourceSnapshotID = protoSession.GetSourceSnapshotId()
@@ -518,6 +520,7 @@ func (s *Session) copyFrom(other *Session) {
 	s.RuntimeError = other.RuntimeError
 	s.GuestControlDenied = other.GuestControlDenied
 	s.ZeroDataRetention = other.ZeroDataRetention
+	s.BaseImageID = other.BaseImageID
 	s.HasRuntimeSecrets = other.HasRuntimeSecrets
 	s.SourceRegistryImageID = other.SourceRegistryImageID
 	s.SourceSnapshotID = other.SourceSnapshotID

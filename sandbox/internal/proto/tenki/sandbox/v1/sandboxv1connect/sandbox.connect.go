@@ -158,6 +158,9 @@ const (
 	// SandboxServiceGetStorageDefaultsProcedure is the fully-qualified name of the SandboxService's
 	// GetStorageDefaults RPC.
 	SandboxServiceGetStorageDefaultsProcedure = "/tenki.sandbox.v1.SandboxService/GetStorageDefaults"
+	// SandboxServiceGetBaseImageDefaultsProcedure is the fully-qualified name of the SandboxService's
+	// GetBaseImageDefaults RPC.
+	SandboxServiceGetBaseImageDefaultsProcedure = "/tenki.sandbox.v1.SandboxService/GetBaseImageDefaults"
 	// SandboxServiceSaveStorageDefaultsProcedure is the fully-qualified name of the SandboxService's
 	// SaveStorageDefaults RPC.
 	SandboxServiceSaveStorageDefaultsProcedure = "/tenki.sandbox.v1.SandboxService/SaveStorageDefaults"
@@ -476,6 +479,8 @@ type SandboxServiceClient interface {
 	AttachStorageMount(context.Context, *connect.Request[v1.AttachStorageMountRequest]) (*connect.Response[v1.AttachStorageMountResponse], error)
 	DetachStorageMount(context.Context, *connect.Request[v1.DetachStorageMountRequest]) (*connect.Response[v1.DetachStorageMountResponse], error)
 	GetStorageDefaults(context.Context, *connect.Request[v1.GetStorageDefaultsRequest]) (*connect.Response[v1.GetStorageDefaultsResponse], error)
+	// The base a new sandbox or template in the workspace gets when the request names none.
+	GetBaseImageDefaults(context.Context, *connect.Request[v1.GetBaseImageDefaultsRequest]) (*connect.Response[v1.GetBaseImageDefaultsResponse], error)
 	SaveStorageDefaults(context.Context, *connect.Request[v1.SaveStorageDefaultsRequest]) (*connect.Response[v1.SaveStorageDefaultsResponse], error)
 	// Registry credentials container image builds pull private images with. Only workspace admins and API keys with
 	// Secrets access manage them; secrets are never returned.
@@ -826,6 +831,12 @@ func NewSandboxServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			httpClient,
 			baseURL+SandboxServiceGetStorageDefaultsProcedure,
 			connect.WithSchema(sandboxServiceMethods.ByName("GetStorageDefaults")),
+			connect.WithClientOptions(opts...),
+		),
+		getBaseImageDefaults: connect.NewClient[v1.GetBaseImageDefaultsRequest, v1.GetBaseImageDefaultsResponse](
+			httpClient,
+			baseURL+SandboxServiceGetBaseImageDefaultsProcedure,
+			connect.WithSchema(sandboxServiceMethods.ByName("GetBaseImageDefaults")),
 			connect.WithClientOptions(opts...),
 		),
 		saveStorageDefaults: connect.NewClient[v1.SaveStorageDefaultsRequest, v1.SaveStorageDefaultsResponse](
@@ -1352,6 +1363,7 @@ type sandboxServiceClient struct {
 	attachStorageMount                    *connect.Client[v1.AttachStorageMountRequest, v1.AttachStorageMountResponse]
 	detachStorageMount                    *connect.Client[v1.DetachStorageMountRequest, v1.DetachStorageMountResponse]
 	getStorageDefaults                    *connect.Client[v1.GetStorageDefaultsRequest, v1.GetStorageDefaultsResponse]
+	getBaseImageDefaults                  *connect.Client[v1.GetBaseImageDefaultsRequest, v1.GetBaseImageDefaultsResponse]
 	saveStorageDefaults                   *connect.Client[v1.SaveStorageDefaultsRequest, v1.SaveStorageDefaultsResponse]
 	createRegistryCredential              *connect.Client[v1.CreateRegistryCredentialRequest, v1.CreateRegistryCredentialResponse]
 	getRegistryCredential                 *connect.Client[v1.GetRegistryCredentialRequest, v1.GetRegistryCredentialResponse]
@@ -1635,6 +1647,11 @@ func (c *sandboxServiceClient) DetachStorageMount(ctx context.Context, req *conn
 // GetStorageDefaults calls tenki.sandbox.v1.SandboxService.GetStorageDefaults.
 func (c *sandboxServiceClient) GetStorageDefaults(ctx context.Context, req *connect.Request[v1.GetStorageDefaultsRequest]) (*connect.Response[v1.GetStorageDefaultsResponse], error) {
 	return c.getStorageDefaults.CallUnary(ctx, req)
+}
+
+// GetBaseImageDefaults calls tenki.sandbox.v1.SandboxService.GetBaseImageDefaults.
+func (c *sandboxServiceClient) GetBaseImageDefaults(ctx context.Context, req *connect.Request[v1.GetBaseImageDefaultsRequest]) (*connect.Response[v1.GetBaseImageDefaultsResponse], error) {
+	return c.getBaseImageDefaults.CallUnary(ctx, req)
 }
 
 // SaveStorageDefaults calls tenki.sandbox.v1.SandboxService.SaveStorageDefaults.
@@ -2097,6 +2114,8 @@ type SandboxServiceHandler interface {
 	AttachStorageMount(context.Context, *connect.Request[v1.AttachStorageMountRequest]) (*connect.Response[v1.AttachStorageMountResponse], error)
 	DetachStorageMount(context.Context, *connect.Request[v1.DetachStorageMountRequest]) (*connect.Response[v1.DetachStorageMountResponse], error)
 	GetStorageDefaults(context.Context, *connect.Request[v1.GetStorageDefaultsRequest]) (*connect.Response[v1.GetStorageDefaultsResponse], error)
+	// The base a new sandbox or template in the workspace gets when the request names none.
+	GetBaseImageDefaults(context.Context, *connect.Request[v1.GetBaseImageDefaultsRequest]) (*connect.Response[v1.GetBaseImageDefaultsResponse], error)
 	SaveStorageDefaults(context.Context, *connect.Request[v1.SaveStorageDefaultsRequest]) (*connect.Response[v1.SaveStorageDefaultsResponse], error)
 	// Registry credentials container image builds pull private images with. Only workspace admins and API keys with
 	// Secrets access manage them; secrets are never returned.
@@ -2443,6 +2462,12 @@ func NewSandboxServiceHandler(svc SandboxServiceHandler, opts ...connect.Handler
 		SandboxServiceGetStorageDefaultsProcedure,
 		svc.GetStorageDefaults,
 		connect.WithSchema(sandboxServiceMethods.ByName("GetStorageDefaults")),
+		connect.WithHandlerOptions(opts...),
+	)
+	sandboxServiceGetBaseImageDefaultsHandler := connect.NewUnaryHandler(
+		SandboxServiceGetBaseImageDefaultsProcedure,
+		svc.GetBaseImageDefaults,
+		connect.WithSchema(sandboxServiceMethods.ByName("GetBaseImageDefaults")),
 		connect.WithHandlerOptions(opts...),
 	)
 	sandboxServiceSaveStorageDefaultsHandler := connect.NewUnaryHandler(
@@ -3005,6 +3030,8 @@ func NewSandboxServiceHandler(svc SandboxServiceHandler, opts ...connect.Handler
 			sandboxServiceDetachStorageMountHandler.ServeHTTP(w, r)
 		case SandboxServiceGetStorageDefaultsProcedure:
 			sandboxServiceGetStorageDefaultsHandler.ServeHTTP(w, r)
+		case SandboxServiceGetBaseImageDefaultsProcedure:
+			sandboxServiceGetBaseImageDefaultsHandler.ServeHTTP(w, r)
 		case SandboxServiceSaveStorageDefaultsProcedure:
 			sandboxServiceSaveStorageDefaultsHandler.ServeHTTP(w, r)
 		case SandboxServiceCreateRegistryCredentialProcedure:
@@ -3328,6 +3355,10 @@ func (UnimplementedSandboxServiceHandler) DetachStorageMount(context.Context, *c
 
 func (UnimplementedSandboxServiceHandler) GetStorageDefaults(context.Context, *connect.Request[v1.GetStorageDefaultsRequest]) (*connect.Response[v1.GetStorageDefaultsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.sandbox.v1.SandboxService.GetStorageDefaults is not implemented"))
+}
+
+func (UnimplementedSandboxServiceHandler) GetBaseImageDefaults(context.Context, *connect.Request[v1.GetBaseImageDefaultsRequest]) (*connect.Response[v1.GetBaseImageDefaultsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tenki.sandbox.v1.SandboxService.GetBaseImageDefaults is not implemented"))
 }
 
 func (UnimplementedSandboxServiceHandler) SaveStorageDefaults(context.Context, *connect.Request[v1.SaveStorageDefaultsRequest]) (*connect.Response[v1.SaveStorageDefaultsResponse], error) {

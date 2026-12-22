@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -10,7 +11,9 @@ import (
 
 	"buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/anypb"
 	"pgregory.net/rapid"
 )
 
@@ -28,11 +31,6 @@ func TestMapError_TypedMappings(t *testing.T) {
 			name: "port limit exceeded",
 			err:  connect.NewError(connect.CodeResourceExhausted, errors.New("maximum exposed ports reached")),
 			want: ErrPortLimitExceeded,
-		},
-		{
-			name: "inbound disabled",
-			err:  connect.NewError(connect.CodeFailedPrecondition, errors.New("inbound access is disabled for session")),
-			want: ErrInboundDisabled,
 		},
 		{
 			name: "ssh unavailable",
@@ -110,31 +108,6 @@ func TestMapError_TypedMappings(t *testing.T) {
 			want: ErrQuotaExceeded,
 		},
 		{
-			name: "snapshot not durable",
-			err:  connect.NewError(connect.CodeFailedPrecondition, errors.New("snapshot not yet durable")),
-			want: ErrSnapshotNotDurable,
-		},
-		{
-			name: "template build in progress before terminated",
-			err:  connect.NewError(connect.CodeFailedPrecondition, errors.New("template build already in progress; session terminated")),
-			want: ErrTemplateBuildInProgress,
-		},
-		{
-			name: "When_a_session_terminates_during_git_then_should_report_termination",
-			err:  connect.NewError(connect.CodeFailedPrecondition, errors.New("git clone failed (exit_code=128); TLS session terminated Permission denied")),
-			want: ErrSessionTerminated,
-		},
-		{
-			name: "ssh failed precondition",
-			err:  connect.NewError(connect.CodeFailedPrecondition, errors.New("ssh is not enabled for this sandbox")),
-			want: ErrSSHUnavailable,
-		},
-		{
-			name: "invalid state",
-			err:  connect.NewError(connect.CodeFailedPrecondition, errors.New("sandbox is not ready")),
-			want: ErrInvalidState,
-		},
-		{
 			name: "template not found",
 			err:  connect.NewError(connect.CodeNotFound, errors.New("template not found")),
 			want: ErrTemplateNotFound,
@@ -172,35 +145,24 @@ func TestMapError_TypedMappings(t *testing.T) {
 			want: ErrStorageMountAttachCancelled,
 		},
 		{
-			// The engine's message for a create or attach naming a disabled connection.
-			name: "storage connection disabled by Tenki",
-			err:  connect.NewError(connect.CodeFailedPrecondition, errors.New(`storage connection "Build cache" was disabled by Tenki; contact support`)),
-			want: ErrStorageConnectionDisabled,
-		},
-		{
-			name: "storage connection disabled by Luxor",
-			err:  connect.NewError(connect.CodeFailedPrecondition, errors.New(`storage connection "Build cache" was disabled by Luxor; contact support`)),
-			want: ErrStorageConnectionDisabled,
-		},
-		{
 			name: "session not found",
 			err:  connect.NewError(connect.CodeNotFound, errors.New("session not found")),
 			want: ErrSessionNotFound,
 		},
 		{
-			name: "template build already in progress",
-			err:  connect.NewError(connect.CodeFailedPrecondition, errors.New("template build already in progress")),
-			want: ErrTemplateBuildInProgress,
-		},
-		{
-			name: "snapshot not yet durable",
-			err:  connect.NewError(connect.CodeFailedPrecondition, errors.New("snapshot not yet durable on a reachable host")),
-			want: ErrSnapshotNotDurable,
-		},
-		{
 			name: "resume did not land",
 			err:  connect.NewError(connect.CodeAborted, errors.New("resume failed, session is PAUSED: restore timed out")),
 			want: ErrResumeFailed,
+		},
+		{
+			name: "When_the_server_reports_the_base_image_unavailable_reason_then_should_return_ErrBaseImageUnavailable",
+			err:  errorInfoError(connect.CodeFailedPrecondition, "base v2 is not offered here", baseImageUnavailableReason),
+			want: ErrBaseImageUnavailable,
+		},
+		{
+			name: "When_the_server_reports_the_base_image_unavailable_reason_then_should_still_match_ErrInvalidState",
+			err:  errorInfoError(connect.CodeFailedPrecondition, "base v2 is not offered here", baseImageUnavailableReason),
+			want: ErrInvalidState,
 		},
 		{
 			name: "session metrics not configured",
@@ -225,6 +187,70 @@ func TestMapError_TypedMappings(t *testing.T) {
 			mapped := mapError(tc.err)
 			if !errors.Is(mapped, tc.want) {
 				t.Fatalf("expected %v, got %v", tc.want, mapped)
+			}
+		})
+	}
+}
+
+func Test_failedPreconditionError(t *testing.T) {
+	t.Parallel()
+
+	type testCase struct {
+		name             string
+		message          string
+		err              error
+		wantIs           error
+		wantType         string
+		wantInvalidState bool
+		wantText         string
+	}
+	typed := func(name, message string, sentinel error) testCase {
+		return testCase{
+			name: name, message: message, err: connect.NewError(connect.CodeFailedPrecondition, errors.New(message)),
+			wantIs: sentinel, wantType: "*sandbox.typedError", wantText: sentinel.Error() + ": " + message,
+			wantInvalidState: sentinel == ErrInvalidState || sentinel == ErrBaseImageUnavailable,
+		}
+	}
+	gitMessage := "git clone failed (exit_code=128); check the repository, ref and access token: fatal: repository not found"
+	gitErr := connect.NewError(connect.CodeFailedPrecondition, errors.New(gitMessage))
+	tests := []testCase{
+		typed("When_tenki_disabled_the_storage_connection_then_should_report_it_disabled",
+			`storage connection "Build cache" was disabled by Tenki; contact support`, ErrStorageConnectionDisabled),
+		typed("When_luxor_disabled_the_storage_connection_then_should_report_it_disabled",
+			`storage connection "Build cache" was disabled by Luxor; contact support`, ErrStorageConnectionDisabled),
+		typed("When_the_snapshot_is_not_durable_then_should_report_it", "snapshot not yet durable", ErrSnapshotNotDurable),
+		typed("When_the_snapshot_is_not_durable_on_a_host_then_should_report_it",
+			"snapshot not yet durable on a reachable host", ErrSnapshotNotDurable),
+		typed("When_a_template_build_is_in_progress_before_termination_then_should_report_the_build",
+			"template build already in progress; session terminated", ErrTemplateBuildInProgress),
+		typed("When_a_template_build_is_in_progress_then_should_report_it", "template build already in progress", ErrTemplateBuildInProgress),
+		typed("When_a_session_terminates_during_git_then_should_report_termination",
+			"git clone failed (exit_code=128); TLS session terminated Permission denied", ErrSessionTerminated),
+		{
+			name: "When_git_fails_then_should_return_a_git_operation_error", message: gitMessage, err: gitErr,
+			wantIs: gitErr, wantType: "*sandbox.GitOperationFailedError", wantText: gitMessage,
+		},
+		typed("When_a_volume_sync_is_pending_then_should_report_it", "volume sync_pending", ErrVolumeSyncPending),
+		typed("When_a_volume_is_attached_then_should_report_it_in_use", "volume is attached to session s1", ErrVolumeInUse),
+		typed("When_inbound_access_is_disabled_then_should_report_it", "inbound access is disabled for session", ErrInboundDisabled),
+		typed("When_ssh_is_not_enabled_then_should_report_ssh_unavailable", "ssh is not enabled for this sandbox", ErrSSHUnavailable),
+		typed("When_a_process_is_already_running_then_should_report_invalid_state", "process already running", ErrInvalidState),
+		typed("When_the_sandbox_is_not_ready_then_should_report_invalid_state", "sandbox is not ready", ErrInvalidState),
+		typed("When_the_precondition_is_unknown_then_should_report_invalid_state",
+			"sandbox session metrics are not configured", ErrInvalidState),
+	}
+	sentinels := map[string]error{"base_image_unavailable": ErrBaseImageUnavailable, "invalid_state": ErrInvalidState}
+	for _, vector := range loadParityVectors(t).FailedPreconditions {
+		tests = append(tests, typed("When_the_server_says_"+vector.Message+"_then_should_map_it", vector.Message, sentinels[vector.Error]))
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := failedPreconditionError(strings.ToLower(tt.message), tt.message, tt.err)
+
+			if gotType := fmt.Sprintf("%T", got); gotType != tt.wantType || got.Error() != tt.wantText || !errors.Is(got, tt.wantIs) ||
+				errors.Is(got, ErrInvalidState) != tt.wantInvalidState {
+				t.Fatalf("got (%s, %q, is=%v), want (%s, %q)", gotType, got.Error(), errors.Is(got, tt.wantIs), tt.wantType, tt.wantText)
 			}
 		})
 	}
@@ -591,4 +617,105 @@ func TestWriteFileStreamOnLegacyGuestIsCapabilityUnavailable(t *testing.T) {
 	if !IsCapabilityUnavailable(err) {
 		t.Fatalf("expected a capability-unavailable error over the wire, got %T %v", err, err)
 	}
+}
+
+// errorInfoError builds the error the engine returns with a google.rpc.ErrorInfo reason.
+func errorInfoError(code connect.Code, message, reason string) *connect.Error {
+	err := connect.NewError(code, errors.New(message))
+	detail, detailErr := connect.NewErrorDetail(&anypb.Any{
+		TypeUrl: "type.googleapis.com/" + errorInfoType,
+		Value:   protowire.AppendString(protowire.AppendTag(nil, 1, protowire.BytesType), reason),
+	})
+	if detailErr != nil {
+		panic(detailErr)
+	}
+	err.AddDetail(detail)
+	return err
+}
+
+func Test_errorInfoReason(t *testing.T) {
+	t.Parallel()
+
+	withDetail := func(typeURL string, value []byte) *connect.Error {
+		err := connect.NewError(connect.CodeFailedPrecondition, errors.New("refused"))
+		detail, detailErr := connect.NewErrorDetail(&anypb.Any{TypeUrl: typeURL, Value: value})
+		if detailErr != nil {
+			t.Fatalf("detail: %v", detailErr)
+		}
+		err.AddDetail(detail)
+		return err
+	}
+	domainFirst := protowire.AppendString(protowire.AppendTag(nil, 2, protowire.BytesType), "tenki.cloud")
+	domainFirst = protowire.AppendString(protowire.AppendTag(domainFirst, 1, protowire.BytesType), "BASE_IMAGE_UNAVAILABLE")
+	tests := []struct {
+		name string
+		err  *connect.Error
+		want string
+	}{
+		{name: "When_the_error_has_no_detail_then_should_return_no_reason", err: connect.NewError(connect.CodeFailedPrecondition, errors.New("refused"))},
+		{
+			name: "When_the_detail_is_another_type_then_should_return_no_reason",
+			err:  withDetail("type.googleapis.com/google.rpc.RetryInfo", []byte{0x0a, 0x01, 0x41}),
+		},
+		{
+			name: "When_the_detail_is_malformed_then_should_return_no_reason",
+			err:  withDetail("type.googleapis.com/"+errorInfoType, []byte{0x0a, 0x05, 0x41}),
+		},
+		{
+			name: "When_the_reason_follows_another_field_then_should_return_it",
+			err:  withDetail("type.googleapis.com/"+errorInfoType, domainFirst),
+			want: "BASE_IMAGE_UNAVAILABLE",
+		},
+		{
+			name: "When_the_detail_carries_a_reason_then_should_return_it",
+			err:  errorInfoError(connect.CodeFailedPrecondition, "refused", baseImageUnavailableReason),
+			want: baseImageUnavailableReason,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := errorInfoReason(tt.err); got != tt.want {
+				t.Fatalf("errorInfoReason() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func Test_errorInfoReason_Properties(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		reason := rapid.StringMatching(`[A-Z_]{0,40}`).Draw(t, "reason")
+		domain := rapid.String().Draw(t, "domain")
+		value := protowire.AppendString(protowire.AppendTag(nil, 2, protowire.BytesType), domain)
+		value = protowire.AppendString(protowire.AppendTag(value, 1, protowire.BytesType), reason)
+		err := connect.NewError(connect.CodeFailedPrecondition, errors.New("refused"))
+		detail, detailErr := connect.NewErrorDetail(&anypb.Any{TypeUrl: "type.googleapis.com/" + errorInfoType, Value: value})
+		if detailErr != nil {
+			t.Fatalf("detail: %v", detailErr)
+		}
+		err.AddDetail(detail)
+
+		if got := errorInfoReason(err); got != reason {
+			t.Fatalf("errorInfoReason() = %q, want %q", got, reason)
+		}
+	})
+}
+
+func Fuzz_errorInfoReason(f *testing.F) {
+	f.Add([]byte{0x0a, 0x01, 0x41})
+	f.Add([]byte{0x0a, 0x05, 0x41})
+	f.Add([]byte{0x12, 0x01, 0x41, 0x0a, 0x01, 0x42})
+	f.Fuzz(func(t *testing.T, value []byte) {
+		err := connect.NewError(connect.CodeFailedPrecondition, errors.New("refused"))
+		detail, detailErr := connect.NewErrorDetail(&anypb.Any{TypeUrl: "type.googleapis.com/" + errorInfoType, Value: value})
+		if detailErr != nil {
+			t.Fatalf("detail: %v", detailErr)
+		}
+		err.AddDetail(detail)
+
+		if got := errorInfoReason(err); len(got) > len(value) {
+			t.Fatalf("reason %q is longer than the %d detail bytes", got, len(value))
+		}
+	})
 }

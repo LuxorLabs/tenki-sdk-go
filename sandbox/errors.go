@@ -9,6 +9,7 @@ import (
 
 	"buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/encoding/protowire"
 )
 
 // Pure SDK errors
@@ -60,7 +61,49 @@ var (
 	ErrRegistryCredentialNotFound = errors.New("sandbox: registry credential not found")
 	// ErrRegistryCredentialRoleUnavailable means the deployment does not support AWS role registry credentials.
 	ErrRegistryCredentialRoleUnavailable = errors.New("sandbox: AWS role registry credentials are not available")
+	// ErrBaseImageUnavailable means no host offers the requested base image version yet.
+	ErrBaseImageUnavailable error = baseImageUnavailableError{}
 )
+
+type baseImageUnavailableError struct{}
+
+func (baseImageUnavailableError) Error() string { return "sandbox: base image unavailable" }
+
+// Unwrap also matches ErrInvalidState, which older SDK versions returned here.
+func (baseImageUnavailableError) Unwrap() error { return ErrInvalidState }
+
+const (
+	errorInfoType              = "google.rpc.ErrorInfo"
+	baseImageUnavailableReason = "BASE_IMAGE_UNAVAILABLE"
+)
+
+// errorInfoReason reads the reason of a google.rpc.ErrorInfo detail, or "" when the error carries none.
+func errorInfoReason(err *connect.Error) string {
+	for _, detail := range err.Details() {
+		if detail.Type() != errorInfoType {
+			continue
+		}
+		for b := detail.Bytes(); len(b) > 0; {
+			num, typ, n := protowire.ConsumeTag(b)
+			if n < 0 {
+				break
+			}
+			b = b[n:]
+			if num == 1 && typ == protowire.BytesType {
+				value, m := protowire.ConsumeBytes(b)
+				if m < 0 {
+					break
+				}
+				return string(value)
+			}
+			if n = protowire.ConsumeFieldValue(num, typ, b); n < 0 {
+				break
+			}
+			b = b[n:]
+		}
+	}
+	return ""
+}
 
 var (
 	ErrStorageConnectionNotFound = errors.New("sandbox: storage connection not found")
@@ -666,6 +709,9 @@ func mapError(err error) error {
 		}
 		return sentinelError(ErrQuotaExceeded, err)
 	case connect.CodeFailedPrecondition:
+		if errorInfoReason(connectErr) == baseImageUnavailableReason {
+			return sentinelError(ErrBaseImageUnavailable, err)
+		}
 		if buildID := imageNotReadyBuildID(err); buildID != "" {
 			return &ContainerImageNotReadyError{BuildID: buildID, Message: connectErr.Message(), err: err}
 		}
@@ -797,6 +843,8 @@ func failedPreconditionError(msg, message string, err error) error {
 		return sentinelError(ErrStorageConnectionDisabled, err)
 	case strings.Contains(msg, "snapshot not yet durable"):
 		return sentinelError(ErrSnapshotNotDurable, err)
+	case strings.Contains(msg, "host advertises"): // engines that predate the BASE_IMAGE_UNAVAILABLE reason
+		return sentinelError(ErrBaseImageUnavailable, err)
 	case strings.Contains(msg, "template build already in progress"), strings.Contains(msg, "build in progress"):
 		return sentinelError(ErrTemplateBuildInProgress, err)
 	case strings.Contains(msg, "terminated"):

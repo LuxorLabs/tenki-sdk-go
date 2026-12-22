@@ -55,6 +55,19 @@ type parityVectors struct {
 		Content string   `json:"content"`
 		Names   []string `json:"names"`
 	} `json:"secret_file_names"`
+	FailedPreconditions []struct {
+		Message string `json:"message"`
+		Error   string `json:"error"`
+	} `json:"failed_preconditions"`
+	TemplateSpecVersions []struct {
+		Name  string `json:"name"`
+		Spec  string `json:"spec"`
+		Valid bool   `json:"valid"`
+	} `json:"template_spec_versions"`
+	CreateBases []struct {
+		FromBaseImage string `json:"from_base_image"`
+		Valid         bool   `json:"valid"`
+	} `json:"create_bases"`
 	RunTimeoutMs []struct {
 		Name      string `json:"name"`
 		TimeoutNs *int64 `json:"timeout_ns"`

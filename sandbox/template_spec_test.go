@@ -36,20 +36,37 @@ func mustSpecProto(t *testing.T, spec TemplateSpec) *sandboxv1.TemplateBuildSpec
 
 func specFromAuthoredJSON(t *testing.T, authored string) *sandboxv1.TemplateBuildSpec {
 	t.Helper()
+	return mustTemplateSpecFromJSON(t, authored).toProto()
+}
+
+func mustTemplateSpecFromJSON(t *testing.T, authored string) TemplateSpec {
+	t.Helper()
 	spec, err := TemplateSpecFromJSON([]byte(authored))
 	if err != nil {
 		t.Fatalf("unmarshal authored JSON: %v", err)
 	}
-	return spec.toProto()
+	return spec
 }
 
-func TestTemplateSpecDefaultBase(t *testing.T) {
-	got := mustSpecProto(t, NewTemplateSpec())
-	if got.SpecVersion != "tenki.template.v1" {
-		t.Fatalf("spec version = %q", got.SpecVersion)
+func Test_NewTemplateSpec(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		want *sandboxv1.TemplateBuildSpec
+	}{
+		{name: "When_nothing_is_set_then_should_leave_the_spec_version_and_base_to_the_server", want: &sandboxv1.TemplateBuildSpec{}},
 	}
-	if got.Base.GetImage() != "sandbox" {
-		t.Fatalf("default base image = %q", got.Base.GetImage())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := mustSpecProto(t, NewTemplateSpec())
+
+			if !proto.Equal(got, tt.want) {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -57,6 +74,7 @@ func TestTemplateSpecDefaultBase(t *testing.T) {
 // must serialize equivalently to the shared cross-SDK contract.
 func TestTemplateSpecFilesystemCanonicalExample(t *testing.T) {
 	spec := NewTemplateSpec().
+		FromBaseImage(BaseImageV1).
 		Workdir("/home/tenki/app").
 		WithGitContext(GitContext{
 			Repo:         "https://github.com/acme/app",
@@ -81,8 +99,7 @@ func TestTemplateSpecFilesystemCanonicalExample(t *testing.T) {
 		Resources(TemplateResources{CPUCores: 2, MemoryMB: 4096, DiskSizeGB: 10})
 
 	want := specFromAuthoredJSON(t, `{
-		"specVersion": "tenki.template.v1",
-		"base": {"image": "sandbox"},
+		"base": {"baseImageVersion": "v1"},
 		"workdir": "/home/tenki/app",
 		"context": {
 			"source": {"git": {"repo": "https://github.com/acme/app", "ref": "main"}},
@@ -123,6 +140,7 @@ func TestTemplateSpecFilesystemCanonicalExample(t *testing.T) {
 // check kinds and cold-fallback-relevant snapshot mode.
 func TestTemplateSpecMemoryCanonicalExample(t *testing.T) {
 	spec := NewTemplateSpec().
+		FromBaseImage(BaseImageV1).
 		Workdir("/home/tenki/app").
 		StartArgs([]string{"npm", "run", "dev"}, StartOptions{RunAt: RunAtBuild, Workdir: "/home/tenki/app"}).
 		SnapshotMode(SnapshotModeMemory).
@@ -137,8 +155,7 @@ func TestTemplateSpecMemoryCanonicalExample(t *testing.T) {
 		})
 
 	want := specFromAuthoredJSON(t, `{
-		"specVersion": "tenki.template.v1",
-		"base": {"image": "sandbox"},
+		"base": {"baseImageVersion": "v1"},
 		"workdir": "/home/tenki/app",
 		"runtime": {
 			"runAt": "build",
@@ -194,20 +211,6 @@ func TestTemplateSpecProcessComposeRuntime(t *testing.T) {
 	}
 	if err := spec.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)
-	}
-}
-
-func TestTemplateSpecBaseSelectors(t *testing.T) {
-	if got := mustSpecProto(t, NewTemplateSpec().FromImage("sandbox-v2")); got.Base.GetImage() != "sandbox-v2" {
-		t.Fatalf("image base = %q", got.Base.GetImage())
-	}
-	templateID := "01900000-0000-7000-8000-000000000001"
-	if got := mustSpecProto(t, NewTemplateSpec().FromTemplate(templateID)); got.Base.GetTemplateId() != templateID {
-		t.Fatalf("template base = %q", got.Base.GetTemplateId())
-	}
-	snapshotID := "01900000-0000-7000-8000-000000000002"
-	if got := mustSpecProto(t, NewTemplateSpec().FromSnapshot(snapshotID)); got.Base.GetSnapshotId() != snapshotID {
-		t.Fatalf("snapshot base = %q", got.Base.GetSnapshotId())
 	}
 }
 
@@ -267,25 +270,6 @@ func TestTemplateSpecStepOperations(t *testing.T) {
 }
 
 // Fluent methods return new values; a shared base spec is never mutated.
-func TestTemplateSpecImmutability(t *testing.T) {
-	base := NewTemplateSpec().FromImage("sandbox-v2").BuildEnv(map[string]string{"A": "1"})
-	left := base.Run("left").BuildEnv(map[string]string{"B": "2"})
-	right := base.Run("right")
-
-	baseProto := mustSpecProto(t, base)
-	if len(baseProto.Steps) != 0 {
-		t.Fatalf("base steps mutated: %v", baseProto.Steps)
-	}
-	if len(baseProto.Build.GetEnv()) != 1 {
-		t.Fatalf("base env mutated: %v", baseProto.Build.GetEnv())
-	}
-	leftProto := mustSpecProto(t, left)
-	rightProto := mustSpecProto(t, right)
-	if leftProto.Steps[0].GetRun().GetCommand() != "left" || rightProto.Steps[0].GetRun().GetCommand() != "right" {
-		t.Fatalf("branch steps: left=%v right=%v", leftProto.Steps, rightProto.Steps)
-	}
-}
-
 // The zero value and hostile inputs must never panic; problems surface as
 // typed validation errors instead.
 func TestTemplateSpecNeverPanics(t *testing.T) {
@@ -323,150 +307,9 @@ func TestTemplateSpecNeverPanics(t *testing.T) {
 	}
 }
 
-func TestTemplateSpecValidateCollectsAllViolations(t *testing.T) {
-	spec := NewTemplateSpec().
-		Copy("../escape", "relative/dest").
-		Start("npm start", StartOptions{RunAt: RunAtBuild}).
-		SnapshotMode(SnapshotModeMemory)
-
-	err := spec.Validate()
-	var validationErr *TemplateSpecValidationError
-	if !errors.As(err, &validationErr) {
-		t.Fatalf("expected TemplateSpecValidationError, got %v", err)
-	}
-
-	wantFields := []string{
-		"steps[0].copy.src",  // src traverses above the context
-		"steps[0].copy.dest", // dest must be absolute
-		"runtime.readyWhen",  // build runtime requires readiness
-	}
-	for _, field := range wantFields {
-		found := false
-		for _, violation := range validationErr.Violations {
-			if violation.Field == field {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Fatalf("missing violation for %q in %v", field, validationErr.Violations)
-		}
-	}
-	if !strings.Contains(validationErr.Error(), "copy") {
-		t.Fatalf("error text should mention violations: %v", validationErr)
-	}
-	if !errors.Is(err, ErrTemplateSpecInvalid) {
-		t.Fatalf("expected ErrTemplateSpecInvalid sentinel, got %v", err)
-	}
-}
-
-func TestTemplateSpecValidateMirrorsProtoConstraints(t *testing.T) {
-	longPath := "/" + strings.Repeat("x", 4096)
-	ignore := make([]string, 257)
-	for index := range ignore {
-		ignore[index] = "ignored"
-	}
-	ignore[0] = strings.Repeat("x", 4097)
-
-	spec := NewTemplateSpec().
-		FromTemplate("not-a-uuid").
-		Workdir(longPath).
-		WithGitContext(GitContext{
-			Repo:         strings.Repeat("r", 4097),
-			Ref:          strings.Repeat("r", 1025),
-			CheckoutDest: longPath,
-			CheckoutMode: CheckoutModeDirectory,
-			CheckoutName: strings.Repeat("n", 256),
-			Ignore:       ignore,
-		}).
-		Run(strings.Repeat("c", 65537), RunStepOptions{Name: strings.Repeat("n", 129)}).
-		Copy(strings.Repeat("s", 4097), "/tmp/dest").
-		Apt("curl", "curl", "--unsafe").
-		ProcessCompose(strings.Repeat("p", 4097), ProcessComposeOptions{EnvFiles: []string{".env", ".env"}}).
-		ReadyWhen(ReadyWhen{
-			Timeout: time.Minute,
-			Checks:  []ReadyCheck{ReadyHTTP("http://localhost/ready", 99, 200, 200)},
-		})
-
-	var validationErr *TemplateSpecValidationError
-	if err := spec.Validate(); !errors.As(err, &validationErr) {
-		t.Fatalf("expected validation error, got %v", err)
-	}
-
-	wantFields := []string{
-		"base.templateId",
-		"workdir",
-		"context.source.git.repo",
-		"context.source.git.ref",
-		"context.checkout.dest",
-		"context.checkout.name",
-		"context.ignore",
-		"context.ignore[0]",
-		"steps[0].name",
-		"steps[0].run.command",
-		"steps[1].copy.src",
-		"steps[2].apt.packages",
-		"steps[2].apt.packages[2]",
-		"runtime.processCompose.configPath",
-		"runtime.processCompose.envFiles",
-		"runtime.readyWhen.checks[0].http.successStatusCodes",
-		"runtime.readyWhen.checks[0].http.successStatusCodes[0]",
-	}
-	for _, field := range wantFields {
-		found := false
-		for _, violation := range validationErr.Violations {
-			if violation.Field == field {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Fatalf("missing violation for %q in %v", field, validationErr.Violations)
-		}
-	}
-}
-
-func TestTemplateSpecValidateSnapshotUUID(t *testing.T) {
-	var validationErr *TemplateSpecValidationError
-	if err := NewTemplateSpec().FromSnapshot("not-a-uuid").Validate(); !errors.As(err, &validationErr) {
-		t.Fatalf("expected validation error, got %v", err)
-	}
-	if len(validationErr.Violations) != 1 || validationErr.Violations[0].Field != "base.snapshotId" {
-		t.Fatalf("violations = %v", validationErr.Violations)
-	}
-}
-
-func TestTemplateSpecSnapshotModeRequiresBuildRuntime(t *testing.T) {
-	spec := NewTemplateSpec().
-		Start("npm start", StartOptions{RunAt: RunAtBoot}).
-		SnapshotMode(SnapshotModeMemory)
-
-	var validationErr *TemplateSpecValidationError
-	if err := spec.Validate(); !errors.As(err, &validationErr) {
-		t.Fatalf("expected validation error, got %v", err)
-	}
-	found := false
-	for _, violation := range validationErr.Violations {
-		if violation.Field == "runtime.snapshotMode" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("expected runtime.snapshotMode violation: %v", validationErr.Violations)
-	}
-}
-
-func TestTemplateSpecRuntimeEntrypointRequired(t *testing.T) {
-	spec := NewTemplateSpec().RuntimeEnv(map[string]string{"PORT": "3000"})
-	var validationErr *TemplateSpecValidationError
-	if err := spec.Validate(); !errors.As(err, &validationErr) {
-		t.Fatalf("expected validation error, got %v", err)
-	}
-}
-
 func TestTemplateSpecJSONRoundTrip(t *testing.T) {
 	spec := NewTemplateSpec().
-		FromImage("sandbox-v2").
+		FromBaseImage(BaseImageV2).
 		WithGitContext(GitContext{Repo: "https://github.com/acme/app", Ref: "main"}).
 		Run("npm ci").
 		Start("npm start")
@@ -697,26 +540,8 @@ func TestTemplateSpecStartOptionsReadyWhenDefaultsTimeout(t *testing.T) {
 	}
 }
 
-func TestTemplateSpecReadyChecksValidation(t *testing.T) {
-	spec := NewTemplateSpec().Start("npm start", StartOptions{RunAt: RunAtBuild}).ReadyWhen(ReadyWhen{
-		Timeout: time.Minute,
-		Checks: []ReadyCheck{
-			ReadyPort(0),
-			ReadyHTTP("http://example.com/health"),
-			ReadyExec(""),
-		},
-	})
-	var validationErr *TemplateSpecValidationError
-	if err := spec.Validate(); !errors.As(err, &validationErr) {
-		t.Fatalf("expected validation error, got %v", err)
-	}
-	if len(validationErr.Violations) < 3 {
-		t.Fatalf("expected one violation per bad check: %v", validationErr.Violations)
-	}
-}
-
 func TestTemplateSpecJSONUsesCanonicalNames(t *testing.T) {
-	data, err := NewTemplateSpec().Run("npm ci").ToJSON()
+	data, err := NewTemplateSpec().SpecVersion(TemplateSpecVersion).FromBaseImage(BaseImageV1).Run("npm ci").ToJSON()
 	if err != nil {
 		t.Fatalf("ToJSON: %v", err)
 	}
@@ -745,6 +570,409 @@ func Test_TemplateSpec_Validate(t *testing.T) {
 		if (err == nil) != tt.Valid {
 			t.Errorf("%d code points: %v", tt.Count, err)
 		}
+	}
+	for _, tt := range vectors.TemplateSpecVersions {
+		spec, err := TemplateSpecFromJSON([]byte(tt.Spec))
+		if err != nil {
+			t.Fatalf("%s: import: %v", tt.Name, err)
+		}
+		if err := spec.Validate(); (err == nil) != tt.Valid {
+			t.Errorf("%s: %v", tt.Name, err)
+		}
+	}
+
+	longPath := "/" + strings.Repeat("x", 4096)
+	ignore := make([]string, 257)
+	for index := range ignore {
+		ignore[index] = "ignored"
+	}
+	ignore[0] = strings.Repeat("x", 4097)
+	type v = TemplateSpecViolation
+	tests := []struct {
+		name string
+		spec TemplateSpec
+		want []TemplateSpecViolation
+	}{
+		{name: "When_the_spec_sets_no_version_or_base_then_should_leave_them_to_the_server", spec: NewTemplateSpec()},
+		{name: "When_base_is_well_formed_then_should_leave_it_to_the_server", spec: NewTemplateSpec().FromBaseImage("v3")},
+		{
+			name: "When_base_is_malformed_then_should_report_a_base_violation",
+			spec: NewTemplateSpec().FromBaseImage("V2"),
+			want: []v{{Field: "base", Rule: "pattern", Message: baseNameViolation}},
+		},
+		{
+			name: "When_a_loaded_base_version_is_malformed_then_should_report_it",
+			spec: mustTemplateSpecFromJSON(t, `{"base":{"baseImageVersion":"V2"}}`),
+			want: []v{{Field: "base.baseImageVersion", Rule: "pattern", Message: baseNameViolation}},
+		},
+		{
+			name: "When_the_base_has_no_source_then_should_require_one",
+			spec: mustTemplateSpecFromJSON(t, `{"base":{}}`),
+			want: []v{{Field: "base", Rule: "required", Message: "exactly one base source is required"}},
+		},
+		{
+			name: "When_the_snapshot_base_is_not_a_uuid_then_should_reject_it",
+			spec: NewTemplateSpec().FromSnapshot("not-a-uuid"),
+			want: []v{{Field: "base.snapshotId", Rule: "uuid", Message: "base snapshot ID must be a UUID"}},
+		},
+		{
+			name: "When_copy_and_build_runtime_rules_break_then_should_collect_every_violation",
+			spec: NewTemplateSpec().Copy("../escape", "relative/dest").Start("npm start", StartOptions{RunAt: RunAtBuild}).
+				SnapshotMode(SnapshotModeMemory),
+			want: []v{
+				{Field: "steps[0].copy.src", Rule: "context_relative", Message: "path cannot traverse above the build context"},
+				{Field: "steps[0].copy.dest", Rule: "absolute_path", Message: "path must be absolute"},
+				{Field: "runtime.readyWhen", Rule: "build_requires_ready_when", Message: "build runtime requires readyWhen"},
+			},
+		},
+		{
+			name: "When_values_exceed_the_proto_constraints_then_should_mirror_them",
+			spec: NewTemplateSpec().
+				FromTemplate("not-a-uuid").
+				Workdir(longPath).
+				WithGitContext(GitContext{
+					Repo: strings.Repeat("r", 4097), Ref: strings.Repeat("r", 1025), CheckoutDest: longPath,
+					CheckoutMode: CheckoutModeDirectory, CheckoutName: strings.Repeat("n", 256), Ignore: ignore,
+				}).
+				Run(strings.Repeat("c", 65537), RunStepOptions{Name: strings.Repeat("n", 129)}).
+				Copy(strings.Repeat("s", 4097), "/tmp/dest").
+				Apt("curl", "curl", "--unsafe").
+				ProcessCompose(strings.Repeat("p", 4097), ProcessComposeOptions{EnvFiles: []string{".env", ".env"}}).
+				ReadyWhen(ReadyWhen{Timeout: time.Minute, Checks: []ReadyCheck{ReadyHTTP("http://localhost/ready", 99, 200, 200)}}),
+			want: []v{
+				{Field: "base.templateId", Rule: "uuid", Message: "base template ID must be a UUID"},
+				{Field: "workdir", Rule: "max_len", Message: "path cannot exceed 4096 characters"},
+				{Field: "context.source.git.repo", Rule: "length", Message: "must be between 1 and 4096 characters"},
+				{Field: "context.source.git.ref", Rule: "length", Message: "must be between 1 and 1024 characters"},
+				{Field: "context.checkout.dest", Rule: "max_len", Message: "path cannot exceed 4096 characters"},
+				{Field: "context.checkout.name", Rule: "safe_name", Message: "checkout name must be a safe 1-255 character name"},
+				{Field: "context.ignore", Rule: "max_items", Message: "at most 256 ignore rules are supported"},
+				{Field: "context.ignore[0]", Rule: "length", Message: "must be between 0 and 4096 characters"},
+				{Field: "steps[0].name", Rule: "length", Message: "must be between 1 and 128 characters"},
+				{Field: "steps[0].run.command", Rule: "max_len", Message: "command cannot exceed 65536 characters"},
+				{Field: "steps[1].copy.src", Rule: "max_len", Message: "path cannot exceed 4096 characters"},
+				{Field: "steps[2].apt.packages", Rule: "unique", Message: "package names must be unique"},
+				{Field: "steps[2].apt.packages[2]", Rule: "safe_name", Message: "package names cannot start with - or contain NUL"},
+				{Field: "runtime.processCompose.configPath", Rule: "max_len", Message: "path cannot exceed 4096 characters"},
+				{Field: "runtime.processCompose.envFiles", Rule: "unique", Message: "env files must be unique"},
+				{
+					Field: "runtime.readyWhen.checks[0].http.successStatusCodes[0]", Rule: "range",
+					Message: "status codes must be between 100 and 599",
+				},
+				{Field: "runtime.readyWhen.checks[0].http.successStatusCodes", Rule: "unique", Message: "status codes must be unique"},
+			},
+		},
+		{
+			name: "When_a_boot_runtime_sets_a_snapshot_mode_then_should_reject_it",
+			spec: NewTemplateSpec().Start("npm start", StartOptions{RunAt: RunAtBoot}).SnapshotMode(SnapshotModeMemory),
+			want: []v{{Field: "runtime.snapshotMode", Rule: "build_runtime_only", Message: "snapshotMode is only valid when runAt is build"}},
+		},
+		{
+			name: "When_a_runtime_has_no_entrypoint_then_should_require_one",
+			spec: NewTemplateSpec().RuntimeEnv(map[string]string{"PORT": "3000"}),
+			want: []v{{Field: "runtime", Rule: "entrypoint_required", Message: "a runtime requires a start command or process-compose config"}},
+		},
+		{
+			name: "When_ready_checks_are_invalid_then_should_report_each",
+			spec: NewTemplateSpec().Start("npm start", StartOptions{RunAt: RunAtBuild}).ReadyWhen(ReadyWhen{
+				Timeout: time.Minute, Checks: []ReadyCheck{ReadyPort(0), ReadyHTTP("http://example.com/health"), ReadyExec("")},
+			}),
+			want: []v{
+				{Field: "runtime.readyWhen.checks[0].port", Rule: "range", Message: "port must be between 1 and 65535"},
+				{
+					Field: "runtime.readyWhen.checks[1].http.url", Rule: "localhost_only",
+					Message: "http checks must target localhost, 127.0.0.1, or [::1]",
+				},
+				{Field: "runtime.readyWhen.checks[2].exec", Rule: "command_or_argv", Message: "exactly one of command or argv is required"},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.spec.Validate()
+
+			var got []TemplateSpecViolation
+			var validationErr *TemplateSpecValidationError
+			if errors.As(err, &validationErr) {
+				got = validationErr.Violations
+			}
+			if !reflect.DeepEqual(got, tt.want) || errors.Is(err, ErrTemplateSpecInvalid) != (len(tt.want) > 0) {
+				t.Fatalf("Validate() = %v (%#v), want %#v", err, got, tt.want)
+			}
+		})
+	}
+}
+
+func Test_TemplateSpec_FromBaseImage(t *testing.T) {
+	t.Parallel()
+
+	onBase := func(base, workdir string) *sandboxv1.TemplateBuildSpec {
+		return &sandboxv1.TemplateBuildSpec{
+			Base:    &sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_BaseImageVersion{BaseImageVersion: base}},
+			Workdir: workdir,
+		}
+	}
+	tests := []struct {
+		name            string
+		spec            TemplateSpec
+		want            *sandboxv1.TemplateBuildSpec
+		wantInvalidBase bool
+	}{
+		{
+			name: "When_base_is_well_formed_then_should_set_only_the_trimmed_base_version",
+			spec: NewTemplateSpec().Workdir("/srv/app").FromBaseImage(" v2 "),
+			want: onBase(BaseImageV2, "/srv/app"),
+		},
+		{
+			name: "When_another_base_is_set_then_should_replace_it_and_keep_the_spec_version",
+			spec: NewTemplateSpec().SpecVersion(TemplateSpecVersionSandbox).FromImage("acme/app:latest").FromBaseImage(BaseImageV2),
+			want: &sandboxv1.TemplateBuildSpec{
+				SpecVersion: TemplateSpecVersionSandbox,
+				Base:        &sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_BaseImageVersion{BaseImageVersion: BaseImageV2}},
+			},
+		},
+		{
+			name: "When_base_is_unknown_but_well_formed_then_should_leave_it_to_the_server",
+			spec: NewTemplateSpec().FromBaseImage("v3"),
+			want: onBase("v3", ""),
+		},
+		{
+			name:            "When_base_is_malformed_then_should_keep_the_spec_and_mark_the_base_invalid",
+			spec:            NewTemplateSpec().FromBaseImage(BaseImageV2).FromBaseImage("V2"),
+			want:            onBase(BaseImageV2, ""),
+			wantInvalidBase: true,
+		},
+		{
+			name:            "When_base_is_blank_then_should_mark_the_base_invalid",
+			spec:            NewTemplateSpec().FromBaseImage(" "),
+			want:            &sandboxv1.TemplateBuildSpec{},
+			wantInvalidBase: true,
+		},
+		{
+			name:            "When_a_malformed_base_is_followed_by_a_blank_base_then_should_stay_invalid",
+			spec:            NewTemplateSpec().FromBaseImage("V2").FromBaseImage(""),
+			want:            &sandboxv1.TemplateBuildSpec{},
+			wantInvalidBase: true,
+		},
+		{
+			name:            "When_a_malformed_base_is_followed_by_other_settings_then_should_stay_invalid",
+			spec:            NewTemplateSpec().FromBaseImage("V2").Workdir("/srv/app"),
+			want:            &sandboxv1.TemplateBuildSpec{Workdir: "/srv/app"},
+			wantInvalidBase: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := tt.spec.toProto()
+
+			if !proto.Equal(got, tt.want) || tt.spec.invalidBase != tt.wantInvalidBase {
+				t.Fatalf("got (%v, invalid=%v), want (%v, invalid=%v)", got, tt.spec.invalidBase, tt.want, tt.wantInvalidBase)
+			}
+		})
+	}
+}
+
+func Test_TemplateSpec_FromImage(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		spec TemplateSpec
+		want *sandboxv1.TemplateBuildSpec
+	}{
+		{
+			name: "When_an_image_is_set_then_should_use_it_trimmed",
+			spec: NewTemplateSpec().FromImage(" acme/app:latest "),
+			want: specOnImage("", "acme/app:latest"),
+		},
+		{
+			name: "When_a_malformed_base_is_replaced_by_an_image_then_should_clear_the_mark",
+			spec: NewTemplateSpec().FromBaseImage("V2").FromImage("acme/app:latest"),
+			want: specOnImage("", "acme/app:latest"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := tt.spec.toProto()
+
+			if !proto.Equal(got, tt.want) || tt.spec.invalidBase {
+				t.Fatalf("got (%v, invalid=%v), want (%v, invalid=false)", got, tt.spec.invalidBase, tt.want)
+			}
+		})
+	}
+}
+
+func Test_TemplateSpec_FromTemplate(t *testing.T) {
+	t.Parallel()
+
+	templateID := "01900000-0000-7000-8000-000000000001"
+	tests := []struct {
+		name string
+		spec TemplateSpec
+		want *sandboxv1.TemplateBuildSpec
+	}{
+		{
+			name: "When_a_parent_template_is_set_then_should_use_its_trimmed_id",
+			spec: NewTemplateSpec().FromTemplate(" " + templateID + " "),
+			want: &sandboxv1.TemplateBuildSpec{
+				Base: &sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_TemplateId{TemplateId: templateID}},
+			},
+		},
+		{
+			name: "When_a_malformed_base_is_replaced_by_a_template_then_should_clear_the_mark",
+			spec: NewTemplateSpec().FromBaseImage("V2").FromTemplate(templateID),
+			want: &sandboxv1.TemplateBuildSpec{
+				Base: &sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_TemplateId{TemplateId: templateID}},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := tt.spec.toProto()
+
+			if !proto.Equal(got, tt.want) || tt.spec.invalidBase {
+				t.Fatalf("got (%v, invalid=%v), want (%v, invalid=false)", got, tt.spec.invalidBase, tt.want)
+			}
+		})
+	}
+}
+
+func Test_TemplateSpec_FromSnapshot(t *testing.T) {
+	t.Parallel()
+
+	snapshotID := "01900000-0000-7000-8000-000000000002"
+	tests := []struct {
+		name string
+		spec TemplateSpec
+		want *sandboxv1.TemplateBuildSpec
+	}{
+		{
+			name: "When_a_parent_snapshot_is_set_then_should_use_its_trimmed_id",
+			spec: NewTemplateSpec().FromSnapshot(" " + snapshotID + " "),
+			want: &sandboxv1.TemplateBuildSpec{
+				Base: &sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_SnapshotId{SnapshotId: snapshotID}},
+			},
+		},
+		{
+			name: "When_a_malformed_base_is_replaced_by_a_snapshot_then_should_clear_the_mark",
+			spec: NewTemplateSpec().FromBaseImage("V2").FromSnapshot(snapshotID),
+			want: &sandboxv1.TemplateBuildSpec{
+				Base: &sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_SnapshotId{SnapshotId: snapshotID}},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := tt.spec.toProto()
+
+			if !proto.Equal(got, tt.want) || tt.spec.invalidBase {
+				t.Fatalf("got (%v, invalid=%v), want (%v, invalid=false)", got, tt.spec.invalidBase, tt.want)
+			}
+		})
+	}
+}
+
+func Test_TemplateSpec_with(t *testing.T) {
+	t.Parallel()
+
+	runStep := func(command string) *sandboxv1.TemplateStep {
+		return &sandboxv1.TemplateStep{Operation: &sandboxv1.TemplateStep_Run{Run: &sandboxv1.TemplateRunStep{Command: command}}}
+	}
+	base := NewTemplateSpec().FromImage("acme/app:latest").BuildEnv(map[string]string{"A": "1"})
+	tests := []struct {
+		name            string
+		spec            TemplateSpec
+		want            *sandboxv1.TemplateBuildSpec
+		wantInvalidBase bool
+	}{
+		{
+			name: "When_a_spec_is_branched_then_should_leave_the_original_unchanged",
+			spec: func() TemplateSpec { _ = base.Run("left").BuildEnv(map[string]string{"B": "2"}); return base }(),
+			want: &sandboxv1.TemplateBuildSpec{
+				Base:  &sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_Image{Image: "acme/app:latest"}},
+				Build: &sandboxv1.TemplateBuildConfig{Env: map[string]string{"A": "1"}},
+			},
+		},
+		{
+			name: "When_a_branch_adds_a_step_then_should_carry_only_its_own_step",
+			spec: base.Run("right"),
+			want: &sandboxv1.TemplateBuildSpec{
+				Base:  &sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_Image{Image: "acme/app:latest"}},
+				Build: &sandboxv1.TemplateBuildConfig{Env: map[string]string{"A": "1"}},
+				Steps: []*sandboxv1.TemplateStep{runStep("right")},
+			},
+		},
+		{
+			name:            "When_the_base_is_marked_invalid_then_should_carry_the_mark",
+			spec:            NewTemplateSpec().FromBaseImage("V2").Workdir("/srv/app"),
+			want:            &sandboxv1.TemplateBuildSpec{Workdir: "/srv/app"},
+			wantInvalidBase: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := tt.spec.toProto()
+
+			if !proto.Equal(got, tt.want) || tt.spec.invalidBase != tt.wantInvalidBase {
+				t.Fatalf("got (%v, invalid=%v), want (%v, invalid=%v)", got, tt.spec.invalidBase, tt.want, tt.wantInvalidBase)
+			}
+		})
+	}
+}
+
+func specOnImage(version, image string) *sandboxv1.TemplateBuildSpec {
+	return &sandboxv1.TemplateBuildSpec{
+		SpecVersion: version,
+		Base:        &sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_Image{Image: image}},
+	}
+}
+
+func Test_TemplateSpec_SpecVersion(t *testing.T) {
+	t.Parallel()
+
+	parentID := "8d995c1c-8e24-4b3a-a8ab-a00316357385"
+	tests := []struct {
+		name string
+		spec TemplateSpec
+		want *sandboxv1.TemplateBuildSpec
+	}{
+		{
+			name: "When_a_v2_parent_template_sets_the_sandbox_spec_then_should_keep_the_parent",
+			spec: NewTemplateSpec().FromTemplate(parentID).SpecVersion(" sandbox.template.v1 "),
+			want: &sandboxv1.TemplateBuildSpec{
+				SpecVersion: TemplateSpecVersionSandbox,
+				Base:        &sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_TemplateId{TemplateId: parentID}},
+			},
+		},
+		{
+			name: "When_a_version_is_set_on_a_base_then_should_keep_the_base",
+			spec: NewTemplateSpec().FromBaseImage(BaseImageV2).SpecVersion(TemplateSpecVersionSandbox),
+			want: &sandboxv1.TemplateBuildSpec{
+				SpecVersion: TemplateSpecVersionSandbox,
+				Base:        &sandboxv1.TemplateBase{Source: &sandboxv1.TemplateBase_BaseImageVersion{BaseImageVersion: BaseImageV2}},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := tt.spec.toProto()
+
+			if !proto.Equal(got, tt.want) {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -795,40 +1023,6 @@ func Fuzz_normalizeTemplateSpecJSON(f *testing.F) {
 			}
 		}
 	})
-}
-
-func TestTemplateSpecAcceptsBothSpecVersions(t *testing.T) {
-	t.Parallel()
-
-	for _, version := range []string{TemplateSpecVersion, TemplateSpecVersionLuxor} {
-		spec, err := TemplateSpecFromJSON([]byte(`{"specVersion":"` + version + `","base":{"image":"sandbox"}}`))
-		if err != nil {
-			t.Fatalf("import %s: %v", version, err)
-		}
-		if err := spec.Validate(); err != nil {
-			t.Fatalf("validate %s: %v", version, err)
-		}
-	}
-	if got := NewTemplateSpec().protoSpec().SpecVersion; got != TemplateSpecVersion {
-		t.Fatalf("builder emits %q, want %q", got, TemplateSpecVersion)
-	}
-}
-
-func TestTemplateSpecRejectsUnknownSpecVersion(t *testing.T) {
-	t.Parallel()
-
-	spec, err := TemplateSpecFromJSON([]byte(`{"specVersion":"acme.template.v9","base":{"image":"sandbox"}}`))
-	if err != nil {
-		t.Fatalf("import: %v", err)
-	}
-	var validationErr *TemplateSpecValidationError
-	if !errors.As(spec.Validate(), &validationErr) {
-		t.Fatalf("expected TemplateSpecValidationError")
-	}
-	if len(validationErr.Violations) != 1 || validationErr.Violations[0].Field != "specVersion" ||
-		validationErr.Violations[0].Rule != "in" {
-		t.Fatalf("violations = %#v", validationErr.Violations)
-	}
 }
 
 type templateWarningHandler struct {
@@ -908,5 +1102,86 @@ func TestTemplateCallsRetainAndEmitWarnings(t *testing.T) {
 	}
 	if len(emitted) != 3 {
 		t.Fatalf("emitted %d warnings, want 3", len(emitted))
+	}
+}
+
+func Test_TemplateSpec_FromBaseImage_Properties(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		padding := rapid.StringMatching(`[ \t]{0,3}`)
+		valid := padding.Draw(t, "before") + rapid.StringMatching(baseNamePattern.String()).Draw(t, "base") + padding.Draw(t, "after")
+		if err := NewTemplateSpec().FromBaseImage(valid).Validate(); err != nil {
+			t.Fatalf("FromBaseImage(%q) = %v, want a valid spec", valid, err)
+		}
+
+		invalid := rapid.String().Filter(func(base string) bool { return !wellFormedBase(strings.TrimSpace(base)) }).Draw(t, "invalid")
+		marked := NewTemplateSpec().FromBaseImage(invalid)
+		var validationErr *TemplateSpecValidationError
+		if !errors.As(marked.Validate(), &validationErr) || validationErr.Violations[0].Field != "base" {
+			t.Fatalf("FromBaseImage(%q) = %v, want a base violation", invalid, marked.Validate())
+		}
+		if err := marked.FromImage("acme/app:latest").Validate(); err != nil {
+			t.Fatalf("FromBaseImage(%q).FromImage = %v, want the mark cleared", invalid, err)
+		}
+	})
+}
+
+func Test_TemplateSpec_Validate_Properties(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		version := rapid.StringMatching(`[a-z][a-z0-9.]{0,15}\.v[0-9]`).Draw(t, "version")
+		image := rapid.StringMatching(`[a-z0-9-]{1,10}(/[a-z0-9-]{1,10})?(:[a-z0-9.]{1,5})?`).Draw(t, "image")
+
+		if err := NewTemplateSpec().FromImage(image).SpecVersion(version).Validate(); err != nil {
+			t.Fatalf("FromImage(%q).SpecVersion(%q) = %v, want the pair left to the server", image, version, err)
+		}
+	})
+}
+
+func Test_directRuntimeProto(t *testing.T) {
+	t.Parallel()
+
+	omitted, err := TemplateSpecFromJSON([]byte(`{"runtime":{"start":{"command":"npm start"}}}`))
+	if err != nil {
+		t.Fatalf("TemplateSpecFromJSON: %v", err)
+	}
+	sourceless, err := TemplateSpecFromJSON([]byte(`{"base":{},"runtime":{"start":{"command":"npm start"}}}`))
+	if err != nil {
+		t.Fatalf("TemplateSpecFromJSON: %v", err)
+	}
+	start := &sandboxv1.TemplateRuntime{Entrypoint: &sandboxv1.TemplateRuntime_Start{Start: &sandboxv1.TemplateStartRuntime{Command: "npm start"}}}
+	tests := []struct {
+		name    string
+		spec    TemplateSpec
+		want    *sandboxv1.TemplateRuntime
+		wantErr string
+	}{
+		{name: "When_the_spec_sets_no_base_then_should_return_the_runtime", spec: NewTemplateSpec().Start("npm start"), want: start},
+		{name: "When_the_spec_has_no_base_then_should_return_the_runtime", spec: omitted, want: start},
+		{name: "When_the_base_has_no_source_then_should_return_the_runtime", spec: sourceless, want: start},
+		{
+			name:    "When_the_spec_sets_another_base_then_should_point_to_FromBaseImage",
+			spec:    NewTemplateSpec().FromBaseImage(BaseImageV2).Start("npm start"),
+			wantErr: "sandbox: direct runtime accepts runtime settings only; configure the launch image, base (FromBaseImage) and resources on Create",
+		},
+		{name: "When_the_spec_keeps_the_old_default_base_then_should_return_the_runtime", spec: NewTemplateSpec().FromImage("sandbox").Start("npm start"), want: start},
+		{
+			name:    "When_the_base_is_malformed_then_should_report_it",
+			spec:    NewTemplateSpec().FromBaseImage("V2").Start("npm start"),
+			wantErr: "sandbox: template spec invalid: base: " + baseNameViolation,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := directRuntimeProto(tt.spec)
+
+			gotErr := ""
+			if err != nil {
+				gotErr = err.Error()
+			}
+			if gotErr != tt.wantErr || !proto.Equal(got, tt.want) {
+				t.Fatalf("got (%v, err=%q), want (%v, err=%q)", got, gotErr, tt.want, tt.wantErr)
+			}
+		})
 	}
 }

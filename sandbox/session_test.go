@@ -61,88 +61,7 @@ func TestPublicEgressPresenceAndAcknowledgement(t *testing.T) {
 	}
 }
 
-func TestPauseExpiresAtSurvivesRefresh(t *testing.T) {
-	expiresAt := time.Unix(1_700_000_000, 0).UTC()
-	paused := &Session{}
-	paused.apply(&sandboxv1.SandboxSession{PauseExpiresAt: timestamppb.New(expiresAt)})
-
-	refreshed := &Session{}
-	refreshed.copyFrom(paused)
-	if refreshed.PauseExpiresAt == nil || !refreshed.PauseExpiresAt.Equal(expiresAt) {
-		t.Fatalf("PauseExpiresAt = %v after refresh, want %v", refreshed.PauseExpiresAt, expiresAt)
-	}
-
-	refreshed.copyFrom(&Session{})
-	if refreshed.PauseExpiresAt != nil {
-		t.Fatal("a resumed session must drop the stale pause expiry")
-	}
-}
-
-func TestGuestControlCapability(t *testing.T) {
-	for _, denied := range []bool{false, true} {
-		session := &Session{}
-		session.apply(&sandboxv1.SandboxSession{GuestControlDenied: denied})
-		if session.GuestControlDenied != denied {
-			t.Fatal("capability lost during response mapping")
-		}
-		copy := &Session{}
-		copy.copyFrom(session)
-		if copy.GuestControlDenied != denied {
-			t.Fatal("capability lost during refresh")
-		}
-		session.apply(&sandboxv1.SandboxSession{})
-		if session.GuestControlDenied {
-			t.Fatal("absent capability must retain legacy behavior")
-		}
-	}
-}
-
 const futureEnumValue = 99
-
-func TestSessionNetworkMode(t *testing.T) {
-	t.Parallel()
-
-	for name, tc := range map[string]struct {
-		proto      *sandboxv1.SandboxSession
-		wantMode   NetworkMode
-		wantReason NetworkRestrictionReason
-	}{
-		"older server": {
-			proto:    &sandboxv1.SandboxSession{Id: "session-1"},
-			wantMode: NetworkModeUnspecified, wantReason: NetworkRestrictionReasonUnspecified,
-		},
-		"full": {
-			proto:    &sandboxv1.SandboxSession{Id: "session-1", NetworkMode: sandboxv1.SessionNetworkMode_SESSION_NETWORK_MODE_FULL},
-			wantMode: NetworkModeFull, wantReason: NetworkRestrictionReasonUnspecified,
-		},
-		"restricted": {
-			proto: &sandboxv1.SandboxSession{
-				Id: "session-1", NetworkMode: sandboxv1.SessionNetworkMode_SESSION_NETWORK_MODE_RESTRICTED,
-				NetworkRestrictionReason: sandboxv1.SessionNetworkRestrictionReason_SESSION_NETWORK_RESTRICTION_REASON_NEVER_PURCHASED,
-			},
-			wantMode: NetworkModeRestricted, wantReason: NetworkRestrictionReasonNeverPurchased,
-		},
-		"newer server": {
-			proto: &sandboxv1.SandboxSession{
-				Id: "session-1", NetworkMode: futureEnumValue, NetworkRestrictionReason: futureEnumValue,
-			},
-			wantMode: NetworkModeUnspecified, wantReason: NetworkRestrictionReasonUnspecified,
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			session := newSession(nil, tc.proto)
-			if session.NetworkMode != tc.wantMode || session.NetworkRestrictionReason != tc.wantReason {
-				t.Fatalf("got %q/%q, want %q/%q", session.NetworkMode, session.NetworkRestrictionReason, tc.wantMode, tc.wantReason)
-			}
-			copied := newSession(nil, &sandboxv1.SandboxSession{Id: "session-1"})
-			copied.copyFrom(session)
-			if copied.NetworkMode != tc.wantMode || copied.NetworkRestrictionReason != tc.wantReason {
-				t.Fatalf("copy got %q/%q, want %q/%q", copied.NetworkMode, copied.NetworkRestrictionReason, tc.wantMode, tc.wantReason)
-			}
-		})
-	}
-}
 
 func TestRestrictedNetworkWarningCode(t *testing.T) {
 	t.Parallel()
@@ -153,22 +72,136 @@ func TestRestrictedNetworkWarningCode(t *testing.T) {
 	}
 }
 
+func exportedSessionFields(session *Session) map[string]any {
+	fields := map[string]any{}
+	value := reflect.ValueOf(session).Elem()
+	for index := 0; index < value.NumField(); index++ {
+		if field := value.Type().Field(index); field.IsExported() {
+			fields[field.Name] = value.Field(index).Interface()
+		}
+	}
+	return fields
+}
+
+func appliedSession(mutate func(*Session)) *Session {
+	session := &Session{
+		State: SessionStateUnspecified, Metadata: map[string]string{}, RuntimeState: RuntimeStateUnspecified,
+		NetworkMode: NetworkModeUnspecified, NetworkRestrictionReason: NetworkRestrictionReasonUnspecified,
+	}
+	mutate(session)
+	return session
+}
+
 func Test_Session_apply(t *testing.T) {
-	for _, tt := range []struct {
-		name     string
-		response *sandboxv1.SandboxSession
-		want     bool
+	t.Parallel()
+
+	expiresAt := time.Unix(1_700_000_000, 0).UTC()
+	tests := []struct {
+		name  string
+		proto *sandboxv1.SandboxSession
+		want  *Session
 	}{
-		{"When_server_omits_policy_then_should_default_off", &sandboxv1.SandboxSession{}, false},
-		{"When_session_is_protected_then_should_preserve_policy", &sandboxv1.SandboxSession{ZeroDataRetention: true}, true},
-	} {
+		{
+			name:  "When_an_older_server_sends_no_optional_fields_then_should_keep_defaults",
+			proto: &sandboxv1.SandboxSession{Id: "session-1"},
+			want:  appliedSession(func(s *Session) { s.ID = "session-1" }),
+		},
+		{
+			name:  "When_the_session_has_a_pause_expiry_then_should_map_it",
+			proto: &sandboxv1.SandboxSession{PauseExpiresAt: timestamppb.New(expiresAt)},
+			want:  appliedSession(func(s *Session) { s.PauseExpiresAt = &expiresAt }),
+		},
+		{
+			name:  "When_guest_control_is_denied_then_should_map_the_capability",
+			proto: &sandboxv1.SandboxSession{GuestControlDenied: true},
+			want:  appliedSession(func(s *Session) { s.GuestControlDenied = true }),
+		},
+		{
+			name:  "When_the_session_keeps_zero_data_retention_then_should_map_it",
+			proto: &sandboxv1.SandboxSession{ZeroDataRetention: true},
+			want:  appliedSession(func(s *Session) { s.ZeroDataRetention = true }),
+		},
+		{
+			name:  "When_the_server_returns_a_base_then_should_map_it",
+			proto: &sandboxv1.SandboxSession{BaseImageId: "sandbox-v2"},
+			want:  appliedSession(func(s *Session) { s.BaseImageID = "sandbox-v2" }),
+		},
+		{
+			name:  "When_the_network_is_full_then_should_map_it",
+			proto: &sandboxv1.SandboxSession{NetworkMode: sandboxv1.SessionNetworkMode_SESSION_NETWORK_MODE_FULL},
+			want:  appliedSession(func(s *Session) { s.NetworkMode = NetworkModeFull }),
+		},
+		{
+			name: "When_the_network_is_restricted_then_should_map_its_reason",
+			proto: &sandboxv1.SandboxSession{
+				NetworkMode:              sandboxv1.SessionNetworkMode_SESSION_NETWORK_MODE_RESTRICTED,
+				NetworkRestrictionReason: sandboxv1.SessionNetworkRestrictionReason_SESSION_NETWORK_RESTRICTION_REASON_NEVER_PURCHASED,
+			},
+			want: appliedSession(func(s *Session) {
+				s.NetworkMode, s.NetworkRestrictionReason = NetworkModeRestricted, NetworkRestrictionReasonNeverPurchased
+			}),
+		},
+		{
+			name:  "When_a_newer_server_sends_unknown_network_values_then_should_keep_them_unspecified",
+			proto: &sandboxv1.SandboxSession{NetworkMode: futureEnumValue, NetworkRestrictionReason: futureEnumValue},
+			want:  appliedSession(func(*Session) {}),
+		},
+	}
+	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			session := &Session{ZeroDataRetention: !tt.want}
-			session.apply(tt.response)
-			refreshed := &Session{ZeroDataRetention: !tt.want}
-			refreshed.copyFrom(session)
-			if session.ZeroDataRetention != tt.want || refreshed.ZeroDataRetention != tt.want {
-				t.Fatalf("policy after apply and refresh = (%t, %t), want %t", session.ZeroDataRetention, refreshed.ZeroDataRetention, tt.want)
+			t.Parallel()
+			got := &Session{GuestControlDenied: true}
+
+			got.apply(tt.proto)
+
+			if want := exportedSessionFields(tt.want); !reflect.DeepEqual(exportedSessionFields(got), want) {
+				t.Fatalf("got %#v, want %#v", exportedSessionFields(got), want)
+			}
+		})
+	}
+}
+
+func Test_Session_copyFrom(t *testing.T) {
+	t.Parallel()
+
+	expiresAt := time.Unix(1_700_000_000, 0).UTC()
+	tests := []struct {
+		name  string
+		other *Session
+	}{
+		{name: "When_the_other_session_is_empty_then_should_drop_stale_values", other: &Session{}},
+		{
+			name:  "When_the_other_session_is_paused_then_should_keep_its_pause_expiry",
+			other: &Session{ID: "session-1", State: SessionStatePaused, PauseExpiresAt: &expiresAt},
+		},
+		{
+			name:  "When_the_other_session_denies_guest_control_then_should_keep_the_capability",
+			other: &Session{ID: "session-1", GuestControlDenied: true},
+		},
+		{
+			name:  "When_the_other_session_keeps_zero_data_retention_then_should_keep_it",
+			other: &Session{ID: "session-1", ZeroDataRetention: true},
+		},
+		{
+			name:  "When_the_other_session_has_a_base_then_should_keep_it",
+			other: &Session{ID: "session-1", BaseImageID: "sandbox-v2"},
+		},
+		{
+			name: "When_the_other_session_has_a_restricted_network_then_should_keep_it",
+			other: &Session{
+				ID: "session-1", NetworkMode: NetworkModeRestricted, NetworkRestrictionReason: NetworkRestrictionReasonNeverPurchased,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := &Session{ID: "stale", PauseExpiresAt: &expiresAt, GuestControlDenied: true, ZeroDataRetention: true, BaseImageID: "stale"}
+
+			got.copyFrom(tt.other)
+
+			if want := exportedSessionFields(tt.other); !reflect.DeepEqual(exportedSessionFields(got), want) {
+				t.Fatalf("got %#v, want %#v", exportedSessionFields(got), want)
 			}
 		})
 	}

@@ -228,6 +228,12 @@ func (c *Client) create(ctx context.Context, credentials *[]InjectionCredentialI
 	if sourceCount > 1 {
 		return nil, metadata, errors.New("sandbox: only one of image, container image, snapshot, or template spec may be set")
 	}
+	if cfg.fromBaseImageSet && !wellFormedBase(cfg.fromBaseImage) {
+		return nil, metadata, errors.New("sandbox: not a valid sandbox base version")
+	}
+	if cfg.fromBaseImageSet && sourceCount > 0 {
+		return nil, metadata, errors.New("sandbox: from base image cannot be combined with image, container image, snapshot, or template spec")
+	}
 	req := &sandboxv1.CreateSessionRequest{
 		OwnerType:         defaultCreateOwnerType,
 		OwnerId:           defaultCreateOwnerID,
@@ -345,6 +351,9 @@ func (c *Client) create(ctx context.Context, credentials *[]InjectionCredentialI
 		req.ContainerImage = &sandboxv1.CreateSessionContainerImage{
 			Ref: cfg.containerImage.ref, CredentialId: cfg.containerImage.options.Credential, FailIfNotReady: true,
 		}
+	}
+	if cfg.fromBaseImageSet {
+		req.BaseImageVersion = &cfg.fromBaseImage
 	}
 	if workspaceID := strings.TrimSpace(cfg.workspaceID); workspaceID != "" {
 		req.WorkspaceId = &workspaceID
@@ -812,6 +821,61 @@ func (c *Client) GetUsage(ctx context.Context) ([]WorkspaceUsageLimit, error) {
 		limits = append(limits, workspaceUsageLimitFromProto(limit))
 	}
 	return limits, nil
+}
+
+// BaseImageDefaults is what a sandbox in a workspace gets when its request names no base.
+type BaseImageDefaults struct {
+	WorkspaceID string `json:"workspace_id"`
+	// BaseImageVersion is "v1" or "v2".
+	BaseImageVersion string `json:"base_image_version"`
+	BaseImageID      string `json:"base_image_id"`
+	// User and Workdir are the guest account and its home directory.
+	User    string `json:"user"`
+	Workdir string `json:"workdir"`
+	// AvailableBaseImageVersions lists the versions a request may name, for pickers; the server still decides.
+	AvailableBaseImageVersions []string `json:"available_base_image_versions"`
+	// Template is what a template that names no specVersion and no base gets; it can differ from the sandbox base.
+	Template TemplateBaseImageDefaults `json:"template"`
+	Warnings []SandboxWarning          `json:"warnings,omitempty"`
+}
+
+// TemplateBaseImageDefaults is what a template that names no specVersion and no base gets.
+type TemplateBaseImageDefaults struct {
+	BaseImageVersion string `json:"base_image_version"`
+	BaseImageID      string `json:"base_image_id"`
+	SpecVersion      string `json:"spec_version"`
+	User             string `json:"user"`
+	Workdir          string `json:"workdir"`
+	// GitWorkdir is the default checkout directory of a template with a Git context.
+	GitWorkdir string `json:"git_workdir"`
+}
+
+// GetBaseImageDefaults returns the workspace's default base. An empty workspaceID uses the API key's workspace.
+func (c *Client) GetBaseImageDefaults(ctx context.Context, workspaceID string) (*BaseImageDefaults, error) {
+	resp, err := c.sandbox.GetBaseImageDefaults(ctx, connect.NewRequest(&sandboxv1.GetBaseImageDefaultsRequest{
+		WorkspaceId: strings.TrimSpace(workspaceID),
+	}))
+	if err != nil {
+		return nil, mapError(err)
+	}
+	defaults, template := resp.Msg.GetDefaults(), resp.Msg.GetDefaults().GetTemplate()
+	return &BaseImageDefaults{
+		WorkspaceID:                defaults.GetWorkspaceId(),
+		BaseImageVersion:           defaults.GetBaseImageVersion(),
+		BaseImageID:                defaults.GetBaseImageId(),
+		User:                       defaults.GetUser(),
+		Workdir:                    defaults.GetWorkdir(),
+		AvailableBaseImageVersions: append([]string{}, defaults.GetAvailableBaseImageVersions()...),
+		Template: TemplateBaseImageDefaults{
+			BaseImageVersion: template.GetBaseImageVersion(),
+			BaseImageID:      template.GetBaseImageId(),
+			SpecVersion:      template.GetSpecVersion(),
+			User:             template.GetUser(),
+			Workdir:          template.GetWorkdir(),
+			GitWorkdir:       template.GetGitWorkdir(),
+		},
+		Warnings: sandboxWarningsFromProto(resp.Msg.GetWarnings()),
+	}, nil
 }
 
 func verifyPublicEgress(ctx context.Context, session *Session, requested *PublicEgress) error {
