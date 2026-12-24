@@ -23,7 +23,7 @@ func (h *ciRunnerSizesHandler) ListCIRunnerSizes(
 	h.workspaceID = req.Msg.WorkspaceId
 	return connect.NewResponse(&sandboxv1.ListCIRunnerSizesResponse{
 		Sizes: []*sandboxv1.CIRunnerSize{
-			{RunsOnLabel: "tenki-small-2c-4g", Cpu: 2, Memory: 4},
+			{RunsOnLabel: "tenki-small-2c-4g", Cpu: 2, Memory: 4, UsdPerMinute: "0.004"},
 			{RunsOnLabel: "tenki-medium-4c-8g", Cpu: 4, Memory: 8},
 		},
 		DefaultRunsOnLabel: "tenki-small-2c-4g",
@@ -58,7 +58,7 @@ func TestListCIRunnerSizesUsesTheKeysWorkspace(t *testing.T) {
 	}
 	want := &CIRunnerSizes{
 		Sizes: []CIRunnerSize{
-			{RunsOnLabel: "tenki-small-2c-4g", CPU: 2, MemoryGiB: 4},
+			{RunsOnLabel: "tenki-small-2c-4g", CPU: 2, MemoryGiB: 4, USDPerMinute: "0.004"},
 			{RunsOnLabel: "tenki-medium-4c-8g", CPU: 4, MemoryGiB: 8},
 		},
 		DefaultRunsOnLabel: "tenki-small-2c-4g",

@@ -778,9 +778,11 @@ func deriveGatewayAddress(baseURL string) string {
 
 // CIRunnerSize is a Linux x64 runner size a Luxor CI job can run on.
 type CIRunnerSize struct {
-	RunsOnLabel string
-	CPU         int32
-	MemoryGiB   int32
+	// USDPerMinute is the workspace list price in decimal USD, or empty if unavailable.
+	USDPerMinute string
+	RunsOnLabel  string
+	CPU          int32
+	MemoryGiB    int32
 }
 
 // CIRunnerSizes are the sizes Luxor CI can run for a workspace, within its job-size limits, smallest first.
@@ -799,9 +801,10 @@ func (c *Client) ListCIRunnerSizes(ctx context.Context) (*CIRunnerSizes, error) 
 	sizes := &CIRunnerSizes{DefaultRunsOnLabel: resp.Msg.GetDefaultRunsOnLabel()}
 	for _, size := range resp.Msg.GetSizes() {
 		sizes.Sizes = append(sizes.Sizes, CIRunnerSize{
-			RunsOnLabel: size.GetRunsOnLabel(),
-			CPU:         size.GetCpu(),
-			MemoryGiB:   size.GetMemory(),
+			RunsOnLabel:  size.GetRunsOnLabel(),
+			USDPerMinute: size.GetUsdPerMinute(),
+			CPU:          size.GetCpu(),
+			MemoryGiB:    size.GetMemory(),
 		})
 	}
 	return sizes, nil

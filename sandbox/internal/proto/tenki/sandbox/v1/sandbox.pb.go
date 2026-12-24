@@ -17978,7 +17978,9 @@ type CIRunnerSize struct {
 	RunsOnLabel string                 `protobuf:"bytes,1,opt,name=runs_on_label,json=runsOnLabel,proto3" json:"runs_on_label,omitempty"`
 	Cpu         int32                  `protobuf:"varint,2,opt,name=cpu,proto3" json:"cpu,omitempty"`
 	// GiB.
-	Memory        int32 `protobuf:"varint,3,opt,name=memory,proto3" json:"memory,omitempty"`
+	Memory int32 `protobuf:"varint,3,opt,name=memory,proto3" json:"memory,omitempty"`
+	// Workspace list price in decimal USD per minute. Empty when unavailable.
+	UsdPerMinute  string `protobuf:"bytes,4,opt,name=usd_per_minute,json=usdPerMinute,proto3" json:"usd_per_minute,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -18032,6 +18034,13 @@ func (x *CIRunnerSize) GetMemory() int32 {
 		return x.Memory
 	}
 	return 0
+}
+
+func (x *CIRunnerSize) GetUsdPerMinute() string {
+	if x != nil {
+		return x.UsdPerMinute
+	}
+	return ""
 }
 
 type SandboxWarning struct {
@@ -21177,11 +21186,12 @@ const file_tenki_sandbox_v1_sandbox_proto_rawDesc = "" +
 	"\r_workspace_id\"\x84\x01\n" +
 	"\x19ListCIRunnerSizesResponse\x124\n" +
 	"\x05sizes\x18\x01 \x03(\v2\x1e.tenki.sandbox.v1.CIRunnerSizeR\x05sizes\x121\n" +
-	"\x15default_runs_on_label\x18\x02 \x01(\tR\x12defaultRunsOnLabel\"\\\n" +
+	"\x15default_runs_on_label\x18\x02 \x01(\tR\x12defaultRunsOnLabel\"\x82\x01\n" +
 	"\fCIRunnerSize\x12\"\n" +
 	"\rruns_on_label\x18\x01 \x01(\tR\vrunsOnLabel\x12\x10\n" +
 	"\x03cpu\x18\x02 \x01(\x05R\x03cpu\x12\x16\n" +
-	"\x06memory\x18\x03 \x01(\x05R\x06memory\"m\n" +
+	"\x06memory\x18\x03 \x01(\x05R\x06memory\x12$\n" +
+	"\x0eusd_per_minute\x18\x04 \x01(\tR\fusdPerMinute\"m\n" +
 	"\x0eSandboxWarning\x128\n" +
 	"\x04code\x18\x01 \x01(\x0e2$.tenki.sandbox.v1.SandboxWarningCodeR\x04code\x12!\n" +
 	"\amessage\x18\x02 \x01(\tB\a\xbaH\x04r\x02\x10\x01R\amessage\"\xd6\a\n" +
